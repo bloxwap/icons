@@ -3,9 +3,9 @@ name: Documentation
 on:
   push:
     branches: [main]
-    paths: ['apps/docs/**', 'packages/icons/**', 'assets/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.github/workflows/icons.yml']
+    paths: ['apps/docs/**', 'packages/icons/**', 'assets/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
   pull_request:
-    paths: ['apps/docs/**', 'packages/icons/**', 'assets/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.github/workflows/icons.yml']
+    paths: ['apps/docs/**', 'packages/icons/**', 'assets/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
   workflow_dispatch:
 
 permissions:

@@ -13,7 +13,7 @@
 
 ```sh
 pnpm install
-pnpm docs:dev
+pnpm dev
 # Build the GitHub Pages export:
 NEXT_PUBLIC_BASE_PATH=/icons pnpm docs:build
 ```

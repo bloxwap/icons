@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "prepare:assets": "node scripts/prepare-assets.mjs",
-    "dev": "pnpm --filter @bloxwap/icons build && pnpm prepare:assets && fumadocs-mdx && next dev --hostname 127.0.0.1 --port 3909",
-    "build": "pnpm --filter @bloxwap/icons build && pnpm prepare:assets && fumadocs-mdx && next build && node scripts/check-export.mjs",
+    "dev": "pnpm prepare:assets && fumadocs-mdx && next dev --hostname 127.0.0.1 --port 3909",
+    "build": "pnpm prepare:assets && fumadocs-mdx && next build && node scripts/check-export.mjs",
     "check": "fumadocs-mdx && next typegen && tsc --noEmit",
     "preview": "node scripts/preview.mjs",
     "test": "playwright test",

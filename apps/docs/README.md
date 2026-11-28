@@ -7,7 +7,7 @@ From the repository root (Node 24+, pnpm 11.1.0):
 
 ```sh
 pnpm install
-pnpm docs:dev
+pnpm dev
 ```
 
 The local development server runs at http://127.0.0.1:3909, in the sibling

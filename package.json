@@ -5,11 +5,13 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "dev": "turbo dev",
     "build": "tsc",
+    "build:packages": "turbo build",
     "start": "node dist/app.js",
-    "docs:dev": "pnpm --filter @bloxwap/icons-docs dev",
-    "docs:build": "pnpm --filter @bloxwap/icons-docs build",
-    "docs:check": "pnpm --filter @bloxwap/icons-docs check",
+    "docs:dev": "turbo dev --filter=@bloxwap/icons-docs",
+    "docs:build": "turbo build --filter=@bloxwap/icons-docs",
+    "docs:check": "turbo check --filter=@bloxwap/icons-docs",
     "docs:preview": "pnpm --filter @bloxwap/icons-docs preview",
     "docs:test": "pnpm --filter @bloxwap/icons-docs test",
     "docs:test:dev": "pnpm --filter @bloxwap/icons-docs test:dev"
@@ -29,6 +31,7 @@
   "devDependencies": {
     "@types/express": "4.17.17",
     "@types/node": "20.2.1",
+    "turbo": "2.11.13",
     "typescript": "5.0.4"
   }
 }
