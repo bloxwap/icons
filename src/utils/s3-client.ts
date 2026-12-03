@@ -7,6 +7,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  type GetObjectCommandOutput,
 } from "@aws-sdk/client-s3";
 import { withTimeout } from "./async-timeout";
 
@@ -18,12 +19,35 @@ const S3_SECRET_ACCESS_KEY = process.env.S3_SECRET_ACCESS_KEY as string;
 const S3_CLIENT = new S3Client({
   region: "auto",
   endpoint: S3_ENDPOINT,
+  maxAttempts: 1,
   credentials: {
     accessKeyId: S3_ACCESS_KEY_ID,
     secretAccessKey: S3_SECRET_ACCESS_KEY,
   },
 });
 const S3_TIMEOUT_MS = 3000;
+
+const isNotFoundError = (error: unknown) => {
+  const err = error as { Code?: string; name?: string; $metadata?: { httpStatusCode?: number } } | null;
+  return err?.Code === "NoSuchKey" || err?.name === "NotFound" || err?.name === "NoSuchKey" || err?.$metadata?.httpStatusCode === 404;
+};
+
+const sendS3Command = async <T = unknown>(
+  command: HeadObjectCommand | PutObjectCommand | GetObjectCommand | DeleteObjectCommand,
+  label: string,
+): Promise<T> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), S3_TIMEOUT_MS);
+  try {
+    return (await withTimeout(
+      S3_CLIENT.send(command as any, { abortSignal: controller.signal }),
+      S3_TIMEOUT_MS,
+      label,
+    )) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 // principals -
 // to optimize for speed, we don't do retries, so failures to get from S3 due to whatever reason are treated as misses.
@@ -34,10 +58,10 @@ const S3_TIMEOUT_MS = 3000;
 export const doesFileExistInS3 = async (key: string) => {
   try {
     const command = new HeadObjectCommand({ Bucket: S3_BUCKET, Key: key });
-    await withTimeout(S3_CLIENT.send(command), S3_TIMEOUT_MS, "S3 head");
+    await sendS3Command(command, "S3 head");
     return true;
   } catch (error) {
-    if ((error as any).Code === "NoSuchKey") {
+    if (isNotFoundError(error)) {
       return false;
     }
     console.error("[error] [S3] [failed to check]", key);
@@ -49,7 +73,7 @@ export const doesFileExistInS3 = async (key: string) => {
 export const saveFileToS3 = async ({ Key, Body, ContentType }: { Key: string; Body?: Buffer; ContentType: string }) => {
   try {
     const command = new PutObjectCommand({ Bucket: S3_BUCKET, Key, Body, ContentType });
-    await withTimeout(S3_CLIENT.send(command), S3_TIMEOUT_MS, "S3 put");
+    await sendS3Command(command, "S3 put");
     return true;
   } catch (error) {
     console.error("[error] [S3] [failed to save]", Key);
@@ -61,7 +85,7 @@ export const saveFileToS3 = async ({ Key, Body, ContentType }: { Key: string; Bo
 export const getFileFromS3 = async (key: string) => {
   try {
     const command = new GetObjectCommand({ Bucket: S3_BUCKET, Key: key });
-    const res = await withTimeout(S3_CLIENT.send(command), S3_TIMEOUT_MS, "S3 get");
+    const res = await sendS3Command<GetObjectCommandOutput>(command, "S3 get");
     const data = await withTimeout(res.Body?.transformToByteArray() ?? Promise.resolve(undefined), S3_TIMEOUT_MS, "S3 body");
     const ContentType = res.ContentType;
 
@@ -71,7 +95,7 @@ export const getFileFromS3 = async (key: string) => {
 
     return { Body: Buffer.from(data), ContentType };
   } catch (error) {
-    if ((error as any).Code === "NoSuchKey") {
+    if (isNotFoundError(error)) {
       return null;
     }
     console.error("[error] [S3] [failed to get]", key);
@@ -83,7 +107,7 @@ export const getFileFromS3 = async (key: string) => {
 export const deleteFileFromS3 = async (key: string) => {
   try {
     const command = new DeleteObjectCommand({ Bucket: S3_BUCKET, Key: key });
-    await withTimeout(S3_CLIENT.send(command), S3_TIMEOUT_MS, "S3 delete");
+    await sendS3Command(command, "S3 delete");
     return true;
   } catch (error) {
     console.error("[error] [S3] [failed to delete]", key);

@@ -1,9 +1,9 @@
-import { existsSync } from "fs";
 import {
   extractParams,
   getCacheKey,
   getImage,
-  getSrcPath,
+  getRemoteImageBuffer,
+  hasLocalAsset,
   resizeImage,
   resizeImageBuffer,
 } from "../../utils/image-resize";
@@ -104,45 +104,101 @@ export const trustWalletChainsMap: { [chainId: number]: string } = {
   4217: 'tempo',
 } as const;
 
-const blacklistedTokens = ["0x2338a5d62E9A766289934e8d2e83a443e8065b83"].map((token) => token.toLowerCase());
+const blacklistedTokens = new Set(["0x2338a5d62E9A766289934e8d2e83a443e8065b83"].map((token) => token.toLowerCase()));
 
-const getTokenList = async () => {
-  const tokenListCache = await getCache(TOKEN_LIST_CACHE_KEY);
-  if (tokenListCache) {
-    return JSON.parse(tokenListCache.Body.toString()) as TokenList;
+let tokenListMemoryCache: { value: TokenList; expiresAt: number } | null = null;
+let tokenListInFlight: Promise<TokenList> | null = null;
+
+const getTokenList = async (): Promise<TokenList> => {
+  const now = Date.now();
+  if (tokenListMemoryCache && tokenListMemoryCache.expiresAt > now) {
+    return tokenListMemoryCache.value;
+  }
+  if (tokenListInFlight) {
+    return tokenListInFlight;
   }
 
-  const tokenList = await compileTokenList();
-  const tokenListPayload = JSON.stringify(tokenList);
-  await setCache(
-    { Key: TOKEN_LIST_CACHE_KEY, Body: Buffer.from(tokenListPayload), ContentType: "application/json" },
-    ttlForEveryIntervalOf(3600),
-  );
-  return tokenList;
+  tokenListInFlight = (async () => {
+    const ttlSeconds = ttlForEveryIntervalOf(3600);
+    const tokenListCache = await getCache(TOKEN_LIST_CACHE_KEY);
+    if (tokenListCache) {
+      const parsed = JSON.parse(tokenListCache.Body.toString()) as TokenList;
+      tokenListMemoryCache = { value: parsed, expiresAt: Date.now() + ttlSeconds * 1000 };
+      return parsed;
+    }
+
+    const tokenList = await compileTokenList();
+    const tokenListPayload = JSON.stringify(tokenList);
+    await setCache(
+      { Key: TOKEN_LIST_CACHE_KEY, Body: Buffer.from(tokenListPayload), ContentType: "application/json" },
+      ttlSeconds,
+    );
+    tokenListMemoryCache = { value: tokenList, expiresAt: Date.now() + ttlSeconds * 1000 };
+    return tokenList;
+  })().finally(() => {
+    tokenListInFlight = null;
+  });
+
+  return tokenListInFlight;
 };
 
-const getGeckoLogoList = async () => {
-  const geckoLogoListCache = await getCache(GECKO_LOGO_LIST_CACHE_KEY);
-  if (geckoLogoListCache) {
-    return JSON.parse(geckoLogoListCache.Body.toString()) as Record<string, string>;
+let geckoLogoListMemoryCache: { value: Record<string, string>; expiresAt: number } | null = null;
+let geckoLogoListInFlight: Promise<Record<string, string>> | null = null;
+
+const getGeckoLogoList = async (): Promise<Record<string, string>> => {
+  const now = Date.now();
+  if (geckoLogoListMemoryCache && geckoLogoListMemoryCache.expiresAt > now) {
+    return geckoLogoListMemoryCache.value;
+  }
+  if (geckoLogoListInFlight) {
+    return geckoLogoListInFlight;
   }
 
-  const geckoLogoList = await compileGeckoLogoList();
-  await setCache(
-    { Key: GECKO_LOGO_LIST_CACHE_KEY, Body: Buffer.from(JSON.stringify(geckoLogoList)), ContentType: "application/json" },
-    ttlForEveryIntervalOf(3600),
-  );
-  return geckoLogoList;
+  geckoLogoListInFlight = (async () => {
+    const ttlSeconds = ttlForEveryIntervalOf(3600);
+    const geckoLogoListCache = await getCache(GECKO_LOGO_LIST_CACHE_KEY);
+    if (geckoLogoListCache) {
+      const parsed = JSON.parse(geckoLogoListCache.Body.toString()) as Record<string, string>;
+      geckoLogoListMemoryCache = { value: parsed, expiresAt: Date.now() + ttlSeconds * 1000 };
+      return parsed;
+    }
+
+    const geckoLogoList = await compileGeckoLogoList();
+    await setCache(
+      { Key: GECKO_LOGO_LIST_CACHE_KEY, Body: Buffer.from(JSON.stringify(geckoLogoList)), ContentType: "application/json" },
+      ttlSeconds,
+    );
+    geckoLogoListMemoryCache = { value: geckoLogoList, expiresAt: Date.now() + ttlSeconds * 1000 };
+    return geckoLogoList;
+  })().finally(() => {
+    geckoLogoListInFlight = null;
+  });
+
+  return geckoLogoListInFlight;
 };
 
 const normalizeGeckoId = (value: string) => value.trim().toLowerCase();
 
+const GECKO_TOKEN_ASSET_ROOTS = [
+  `${TOKEN_ASSETS_ROOT}/${GECKO_TOKEN_ASSETS_SUBDIR}`,
+  TOKEN_ASSETS_ROOT,
+];
+
+const hasLocalTokenIcon = (tokenId: string, assetsRoots: string[]) => {
+  for (const assetsRoot of assetsRoots) {
+    if (hasLocalAsset(tokenId, assetsRoot)) {
+      return assetsRoot;
+    }
+  }
+  return null;
+};
+
 const getLocalTokenIcon = async (tokenId: string, assetsRoots: string[]) => {
   for (const assetsRoot of assetsRoots) {
     try {
-      if (!existsSync(assetsRoot)) continue;
-      if (existsSync(getSrcPath(tokenId, assetsRoot))) {
-        return getImage(tokenId, assetsRoot);
+      if (hasLocalAsset(tokenId, assetsRoot)) {
+        const image = await getImage(tokenId, assetsRoot);
+        if (image) return image;
       }
     } catch (error) {
       continue;
@@ -151,14 +207,14 @@ const getLocalTokenIcon = async (tokenId: string, assetsRoots: string[]) => {
   return null;
 };
 
-const getGeckoTokenAssetRoots = () => [
-  `${TOKEN_ASSETS_ROOT}/${GECKO_TOKEN_ASSETS_SUBDIR}`,
-  TOKEN_ASSETS_ROOT,
-];
+const hasLocalGeckoTokenIcon = (geckoId: string) => hasLocalTokenIcon(geckoId, GECKO_TOKEN_ASSET_ROOTS);
 
 const getLocalGeckoTokenIcon = async (geckoId: string) => {
-  return getLocalTokenIcon(geckoId, getGeckoTokenAssetRoots());
+  return getLocalTokenIcon(geckoId, GECKO_TOKEN_ASSET_ROOTS);
 };
+
+const hasLocalChainTokenIcon = (chainId: string, tokenAddress: string) =>
+  hasLocalAsset(tokenAddress, `${TOKEN_ASSETS_ROOT}/${chainId}`);
 
 const getLocalChainTokenIcon = async (chainId: string, tokenAddress: string) => {
   return getLocalTokenIcon(
@@ -201,7 +257,7 @@ const getS3TokenImage = async (chainId: string, tokenAddress: string) => {
 
 const resolveChainTokenIcon = async (chainId: string, tokenAddress: string, tokenList: TokenList) => {
   const normalizedTokenAddress = tokenAddress.toLowerCase();
-  if (blacklistedTokens.includes(normalizedTokenAddress)) {
+  if (blacklistedTokens.has(normalizedTokenAddress)) {
     return null;
   }
 
@@ -223,23 +279,20 @@ const resolveChainTokenIcon = async (chainId: string, tokenAddress: string, toke
 
   const tokens = tokenList.tokens[Number(chainId)];
   const imgUrl = tokens ? tokens[tokenAddress] ?? tokens[normalizedTokenAddress] : null;
-  const image = imgUrl ? await getImage(imgUrl) : null;
-  if (!imgUrl || !image) {
+  const remote = imgUrl ? await getRemoteImageBuffer(imgUrl) : null;
+  if (!imgUrl || !remote) {
     return null;
   }
 
-  const rawBuffer = await image.toBuffer();
-  const rawFormat = (await image.metadata()).format;
-  const rawContentType = `image/${rawFormat}`;
   await saveFileToS3AndCache({
     Key: `token/${chainId}/${normalizedTokenAddress}`,
-    Body: rawBuffer,
-    ContentType: rawContentType,
+    Body: remote.buffer,
+    ContentType: `image/${remote.format}`,
   });
 
   return {
     type: "buffer",
-    buffer: rawBuffer,
+    buffer: remote.buffer,
   } satisfies ResolvedTokenIcon;
 };
 
@@ -300,28 +353,46 @@ const serveGeckoTokenIcon = async (req: Request, res: Response, rawGeckoId: stri
     return sendBadRequest(res);
   }
 
-  const resizeParams = extractParams(req);
+  const cacheKey = getCacheKey(req);
 
-  const localImage = await getLocalGeckoTokenIcon(geckoId);
-  if (localImage) {
-    const { contentType, payload } = await resizeImage(resizeParams, localImage);
-    const cacheKey = getCacheKey(req);
+  if (hasLocalGeckoTokenIcon(geckoId)) {
     if (cacheKey) {
-      await setCache({ Key: cacheKey, Body: payload, ContentType: contentType });
+      const cachedLocal = await getCache(`local:${cacheKey}`);
+      if (cachedLocal) {
+        return sendImage(res, cachedLocal.ContentType, cachedLocal.Body);
+      }
     }
-    return sendImage(res, contentType, payload);
+    const localImage = await getLocalGeckoTokenIcon(geckoId);
+    if (localImage) {
+      const resizeParams = extractParams(req);
+      const { contentType, payload } = await resizeImage(resizeParams, localImage);
+      if (cacheKey) {
+        await setCache({ Key: `local:${cacheKey}`, Body: payload, ContentType: contentType });
+      }
+      return sendImage(res, contentType, payload);
+    }
   }
 
-  const cacheKey = getCacheKey(req);
   if (!cacheKey) {
     return sendBadRequest(res);
   }
 
-  const platformTokenIcon = await resolveGeckoPlatformTokenIcon(geckoId);
-  if (platformTokenIcon) {
-    const { contentType, payload } = await resizeResolvedTokenIcon(resizeParams, platformTokenIcon);
-    await setCache({ Key: cacheKey, Body: payload, ContentType: contentType });
-    return sendImage(res, contentType, payload);
+  const tokenList = await getTokenList();
+  const platformTokens = tokenList.geckoPlatforms?.[geckoId];
+  if (platformTokens && platformTokens.length > 0) {
+    const platformCacheKey = `platform:${cacheKey}`;
+    const cachedPlatform = await getCache(platformCacheKey);
+    if (cachedPlatform) {
+      return sendImage(res, cachedPlatform.ContentType, cachedPlatform.Body);
+    }
+
+    const platformTokenIcon = await resolveGeckoPlatformTokenIcon(geckoId);
+    if (platformTokenIcon) {
+      const resizeParams = extractParams(req);
+      const { contentType, payload } = await resizeResolvedTokenIcon(resizeParams, platformTokenIcon);
+      await setCache({ Key: platformCacheKey, Body: payload, ContentType: contentType });
+      return sendImage(res, contentType, payload);
+    }
   }
 
   const cached = await getCache(cacheKey);
@@ -329,6 +400,7 @@ const serveGeckoTokenIcon = async (req: Request, res: Response, rawGeckoId: stri
     return sendImage(res, cached.ContentType, cached.Body);
   }
 
+  const resizeParams = extractParams(req);
   const rawCacheKey = `${GECKO_TOKEN_S3_PREFIX}/${geckoId}`;
   const buffer = await getFileFromS3OrCacheBuffer(rawCacheKey);
   if (buffer) {
@@ -339,21 +411,18 @@ const serveGeckoTokenIcon = async (req: Request, res: Response, rawGeckoId: stri
 
   const geckoLogoList = await getGeckoLogoList();
   const imgUrl = geckoLogoList[geckoId];
-  const image = imgUrl ? await getImage(imgUrl) : null;
-  if (!imgUrl || !image) {
+  const remote = imgUrl ? await getRemoteImageBuffer(imgUrl) : null;
+  if (!imgUrl || !remote) {
     return sendNotFound(res, MAX_AGE_10_MINUTES);
   }
 
-  const rawBuffer = await image.toBuffer();
-  const rawFormat = (await image.metadata()).format;
-  const rawContentType = `image/${rawFormat}`;
   await saveFileToS3AndCache({
     Key: rawCacheKey,
-    Body: rawBuffer,
-    ContentType: rawContentType,
+    Body: remote.buffer,
+    ContentType: `image/${remote.format}`,
   });
 
-  const { contentType, payload } = await resizeImageBuffer(resizeParams, rawBuffer);
+  const { contentType, payload } = await resizeImageBuffer(resizeParams, remote.buffer);
   await setCache({ Key: cacheKey, Body: payload, ContentType: contentType });
   return sendImage(res, contentType, payload);
 };
@@ -375,7 +444,7 @@ export default async (req: Request, res: Response) => {
     const { chainId, tokenAddress } = req.params;
     const normalizedTokenAddress = tokenAddress.toLowerCase();
 
-    if (blacklistedTokens.includes(normalizedTokenAddress)) {
+    if (blacklistedTokens.has(normalizedTokenAddress)) {
       return sendNotFound(res);
     }
 
@@ -384,28 +453,53 @@ export default async (req: Request, res: Response) => {
       return sendBadRequest(res);
     }
 
-    const resizeParams = extractParams(req);
-    const localTokenImage = await getLocalChainTokenIcon(chainId, normalizedTokenAddress);
-    if (localTokenImage) {
-      const { contentType, payload } = await resizeImage(resizeParams, localTokenImage);
-      await setCache({ Key: cacheKey, Body: payload, ContentType: contentType });
-      return sendImage(res, contentType, payload);
+    if (hasLocalChainTokenIcon(chainId, normalizedTokenAddress)) {
+      const localCacheKey = `local:${cacheKey}`;
+      const cachedLocal = await getCache(localCacheKey);
+      if (cachedLocal) {
+        return sendImage(res, cachedLocal.ContentType, cachedLocal.Body);
+      }
+      const localTokenImage = await getLocalChainTokenIcon(chainId, normalizedTokenAddress);
+      if (localTokenImage) {
+        const resizeParams = extractParams(req);
+        const { contentType, payload } = await resizeImage(resizeParams, localTokenImage);
+        await setCache({ Key: localCacheKey, Body: payload, ContentType: contentType });
+        return sendImage(res, contentType, payload);
+      }
     }
 
     const geckoId = chainId === "0" ? normalizeGeckoId(tokenAddress) : null;
     if (geckoId && geckoIdPattern.test(geckoId)) {
-      const localGeckoImage = await getLocalGeckoTokenIcon(geckoId);
-      if (localGeckoImage) {
-        const { contentType, payload } = await resizeImage(resizeParams, localGeckoImage);
-        await setCache({ Key: cacheKey, Body: payload, ContentType: contentType });
-        return sendImage(res, contentType, payload);
+      if (hasLocalGeckoTokenIcon(geckoId)) {
+        const localCacheKey = `local:${cacheKey}`;
+        const cachedLocal = await getCache(localCacheKey);
+        if (cachedLocal) {
+          return sendImage(res, cachedLocal.ContentType, cachedLocal.Body);
+        }
+        const localGeckoImage = await getLocalGeckoTokenIcon(geckoId);
+        if (localGeckoImage) {
+          const resizeParams = extractParams(req);
+          const { contentType, payload } = await resizeImage(resizeParams, localGeckoImage);
+          await setCache({ Key: localCacheKey, Body: payload, ContentType: contentType });
+          return sendImage(res, contentType, payload);
+        }
       }
 
-      const platformTokenIcon = await resolveGeckoPlatformTokenIcon(geckoId);
-      if (platformTokenIcon) {
-        const { contentType, payload } = await resizeResolvedTokenIcon(resizeParams, platformTokenIcon);
-        await setCache({ Key: cacheKey, Body: payload, ContentType: contentType });
-        return sendImage(res, contentType, payload);
+      const tokenList = await getTokenList();
+      const platformTokens = tokenList.geckoPlatforms?.[geckoId];
+      if (platformTokens && platformTokens.length > 0) {
+        const platformCacheKey = `platform:${cacheKey}`;
+        const cachedPlatform = await getCache(platformCacheKey);
+        if (cachedPlatform) {
+          return sendImage(res, cachedPlatform.ContentType, cachedPlatform.Body);
+        }
+        const platformTokenIcon = await resolveGeckoPlatformTokenIcon(geckoId);
+        if (platformTokenIcon) {
+          const resizeParams = extractParams(req);
+          const { contentType, payload } = await resizeResolvedTokenIcon(resizeParams, platformTokenIcon);
+          await setCache({ Key: platformCacheKey, Body: payload, ContentType: contentType });
+          return sendImage(res, contentType, payload);
+        }
       }
     }
 
@@ -415,6 +509,7 @@ export default async (req: Request, res: Response) => {
       return sendImage(res, cached.ContentType, cached.Body);
     }
 
+    const resizeParams = extractParams(req);
     let _contentType: string;
     let _payload: Buffer;
 
@@ -440,29 +535,44 @@ export default async (req: Request, res: Response) => {
         // first we need to get the token list
         const geckoImgUrl = chainId === "0" ? (await getGeckoLogoList())[normalizedTokenAddress] : null;
         if (geckoImgUrl) {
-          return serveGeckoTokenIcon(req, res, normalizedTokenAddress);
+          const rawCacheKey = `${GECKO_TOKEN_S3_PREFIX}/${normalizedTokenAddress}`;
+          const rawGeckoBuffer = await getFileFromS3OrCacheBuffer(rawCacheKey);
+          if (rawGeckoBuffer) {
+            const { contentType, payload } = await resizeImageBuffer(resizeParams, rawGeckoBuffer);
+            await setCache({ Key: cacheKey, Body: payload, ContentType: contentType });
+            return sendImage(res, contentType, payload);
+          }
+          const remoteGecko = await getRemoteImageBuffer(geckoImgUrl);
+          if (!remoteGecko) {
+            return sendNotFound(res, MAX_AGE_10_MINUTES);
+          }
+          await saveFileToS3AndCache({
+            Key: rawCacheKey,
+            Body: remoteGecko.buffer,
+            ContentType: `image/${remoteGecko.format}`,
+          });
+          const { contentType, payload } = await resizeImageBuffer(resizeParams, remoteGecko.buffer);
+          await setCache({ Key: cacheKey, Body: payload, ContentType: contentType });
+          return sendImage(res, contentType, payload);
         }
         const tokenList = await getTokenList();
 
         // now we have the token list, fetch the actual token image
         const tokens = tokenList.tokens[Number(chainId)];
         const imgUrl = tokens ? tokens[tokenAddress] ?? tokens[normalizedTokenAddress] : null;
-        const image = imgUrl ? await getImage(imgUrl) : null;
-        if (!imgUrl || !image) {
+        const remote = imgUrl ? await getRemoteImageBuffer(imgUrl) : null;
+        if (!imgUrl || !remote) {
           return sendNotFound(res);
         }
-        const rawBuffer = await image.toBuffer();
-        const rawFormat = (await image.metadata()).format;
-        const rawContentType = `image/${rawFormat}`;
         // save the HD token image to S3 and cache it on redis
         await saveFileToS3AndCache({
           Key: `token/${chainId}/${tokenAddress}`,
-          Body: rawBuffer,
-          ContentType: rawContentType,
+          Body: remote.buffer,
+          ContentType: `image/${remote.format}`,
         });
 
         // generate the resized token image to return
-        const { contentType, payload } = await resizeImageBuffer(resizeParams, rawBuffer);
+        const { contentType, payload } = await resizeImageBuffer(resizeParams, remote.buffer);
         _contentType = contentType;
         _payload = payload;
       }

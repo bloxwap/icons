@@ -2,10 +2,13 @@ import {readdirSync, readFileSync, existsSync, rmSync, mkdirSync, mkdtempSync, c
 import {fileURLToPath} from 'node:url';
 import {dirname} from 'node:path';
 import {tmpdir} from 'node:os';
-import {execFileSync} from 'node:child_process';
+import {execFile, execFileSync} from 'node:child_process';
+import {promisify} from 'node:util';
 import {build} from 'esbuild';
 
-process.chdir(fileURLToPath(new URL('..', import.meta.url)));
+const execFileAsync = promisify(execFile);
+const packageRoot = fileURLToPath(new URL('..', import.meta.url));
+process.chdir(packageRoot);
 execFileSync(process.execPath, ['scripts/generate.mjs'], {stdio: 'inherit'});
 function files(directory) {
   return readdirSync(directory, {withFileTypes: true}).flatMap(entry => entry.isDirectory()
@@ -13,9 +16,11 @@ function files(directory) {
 }
 const temporary = mkdtempSync(`${tmpdir()}/bloxwap-icons-build-`);
 try {
-  execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '--emitDeclarationOnly', '--outDir', temporary], {stdio: 'inherit'});
-  await build({entryPoints: files('src').filter(path => /\.tsx?$/.test(path)), outbase: 'src', outdir: temporary, format: 'esm', target: 'es2022',
-    platform: 'neutral', bundle: false, jsx: 'automatic', legalComments: 'none'});
+  await Promise.all([
+    execFileAsync(process.execPath, ['node_modules/typescript/bin/tsc', '--emitDeclarationOnly', '--outDir', temporary], {cwd: packageRoot}),
+    build({entryPoints: files('src').filter(path => /\.tsx?$/.test(path)), absWorkingDir: packageRoot, outbase: 'src', outdir: temporary, format: 'esm', target: 'es2022',
+      platform: 'neutral', bundle: false, jsx: 'automatic', legalComments: 'none'}),
+  ]);
   copyFileSync('manifest.json', `${temporary}/manifest.json`);
   // Keep live consumers resolvable while building. Unchanged files retain their
   // timestamps, so another docs build does not trigger needless hot reloads.

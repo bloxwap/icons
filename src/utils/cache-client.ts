@@ -77,12 +77,13 @@ export const getCache = async (Key: string) => {
   }
 };
 
-export const deleteCache = async (Key: string) => {
+export const deleteCache = async (...Keys: string[]) => {
   try {
-    await withTimeout(redis.del(Key), REDIS_TIMEOUT_MS, "redis del");
+    if (Keys.length === 0) return true;
+    await withTimeout(redis.del(...Keys), REDIS_TIMEOUT_MS, "redis del");
     return true;
   } catch (error) {
-    console.error("[error] [cache] [failed to delete]", Key);
+    console.error("[error] [cache] [failed to delete]", Keys);
     console.error(error);
     return false;
   }
@@ -130,7 +131,10 @@ export const saveFileToS3AndCache = async (
 
 export const deleteFileFromS3AndCache = async (Key: string) => {
   try {
-    const [resS3, resRedis] = await Promise.all([deleteCache(Key), deleteFileFromS3(Key)]);
+    const [resS3, resRedis] = await Promise.all([
+      deleteCache(Key, `local:${Key}`, `platform:${Key}`),
+      deleteFileFromS3(Key),
+    ]);
     return resS3 && resRedis;
   } catch (error) {
     console.error("[error] [cache] [failed to delete]", Key);

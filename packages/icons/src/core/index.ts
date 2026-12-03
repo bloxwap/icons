@@ -17,9 +17,11 @@ export interface IconPaint {
 export const ICON_SIZE = 24;
 export const ICON_STROKE_WIDTH = 2;
 
-const escapeAttribute = (value: string) => value.replace(/[&<>"']/g, character => ({
+const HTML_ENTITIES: Record<string, string> = {
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;',
-})[character]!);
+};
+
+const escapeAttribute = (value: string) => value.replace(/[&<>"']/g, character => HTML_ENTITIES[character]!);
 
 /** An SVG document, suitable for an image source, server response, or export. */
 export function toSvg(definition: IconDefinition, {

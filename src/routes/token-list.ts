@@ -101,8 +101,8 @@ export const compileGeckoLogoList = async (): Promise<Record<string, string>> =>
 };
 
 export const compileTokenList = async (): Promise<TokenList> => {
-  const catalog = await getCGTokenCatelog();
-  const [uniList, sushiList, ownList] = await Promise.allSettled([
+  const catalogPromise = getCGTokenCatelog();
+  const externalListsPromise = Promise.allSettled([
     fetchJsonWithTimeout<any>("https://tokens.uniswap.org/", TOKEN_LIST_FETCH_TIMEOUT_MS),
     fetchJsonWithTimeout<any>("https://token-list.sushi.com/", TOKEN_LIST_FETCH_TIMEOUT_MS),
     fetchJsonWithTimeout<any>(
@@ -110,86 +110,69 @@ export const compileTokenList = async (): Promise<TokenList> => {
       TOKEN_LIST_FETCH_TIMEOUT_MS,
     ),
   ]);
-
-  const oneInch = await Promise.allSettled(
-    Object.values(oneInchChains).map(async (chainId) =>
+  const oneInchChainIds = Object.values(oneInchChains);
+  const oneInchPromise = Promise.allSettled(
+    oneInchChainIds.map((chainId) =>
       fetchJsonWithTimeout<Record<string, any>>(`https://tokens.1inch.io/v1.2/${chainId}`, TOKEN_LIST_FETCH_TIMEOUT_MS),
     ),
   );
 
-  const oneInchList = Object.values(oneInchChains)
-    .map((chainId, i) => {
-      const result = oneInch[i];
-      if (result.status !== "fulfilled" || !result.value || Array.isArray(result.value)) {
-        return [];
-      }
-      return Object.values(result.value).map((token: any) => ({
-        ...token,
-        chainId,
-      }));
-    })
-    .flat();
+  const catalog = await catalogPromise;
+  const [[uniList, sushiList, ownList], oneInch] = await Promise.all([externalListsPromise, oneInchPromise]);
 
   const logoDirectory: { [chain: number]: { [token: string]: string } } = {};
   const geckoPlatformDirectory: NonNullable<TokenList["geckoPlatforms"]> = {};
   const geckoLogoDirectory = getCatalogLogos(catalog);
 
-  if (uniList.status === "fulfilled" && uniList.value.tokens) {
-    uniList.value.tokens.forEach((token: { address: string; logoURI: string; chainId: number }) => {
-      const address = token.address.toLowerCase();
+  const setLogo = (chainId: number, address: string, logoURI: string | undefined) => {
+    if (!logoURI || logoURI.startsWith("ipfs://")) return;
+    let chainLogos = logoDirectory[chainId];
+    if (!chainLogos) {
+      chainLogos = {};
+      logoDirectory[chainId] = chainLogos;
+    }
+    if (!chainLogos[address]) {
+      // normalize coingecko CDN domain — coin-images.coingecko.com is undocumented
+      // and serves stale images, assets.coingecko.com is the official domain per docs
+      // https://docs.coingecko.com/reference/coins-id
+      chainLogos[address] = normalizeLogoUrl(logoURI);
+    }
+  };
 
-      if (!logoDirectory[token.chainId]) {
-        logoDirectory[token.chainId] = {};
-      }
-
-      if (!logoDirectory[token.chainId][address] && token.logoURI && !token.logoURI.startsWith("ipfs://")) {
-        logoDirectory[token.chainId][address] = token.logoURI;
-      }
-    });
+  if (uniList.status === "fulfilled" && uniList.value?.tokens) {
+    for (const token of uniList.value.tokens as Array<{ address: string; logoURI?: string; chainId: number }>) {
+      setLogo(token.chainId, token.address.toLowerCase(), token.logoURI);
+    }
   }
 
-  if (sushiList.status === "fulfilled" && sushiList.value.tokens) {
-    sushiList.value.tokens.forEach((token: { address: string; logoURI: string; chainId: number }) => {
-      const address = token.address.toLowerCase();
-
-      if (!logoDirectory[token.chainId]) {
-        logoDirectory[token.chainId] = {};
-      }
-
-      if (token.logoURI && !token.logoURI.startsWith("ipfs://") && !logoDirectory[token.chainId][address]) {
-        logoDirectory[token.chainId][address] = token.logoURI.startsWith("https://")
-          ? token.logoURI
-          : `https://raw.githubusercontent.com/sushiswap/list/master/logos/token-logos/token/${token.logoURI}`;
-      }
-    });
+  if (sushiList.status === "fulfilled" && sushiList.value?.tokens) {
+    for (const token of sushiList.value.tokens as Array<{ address: string; logoURI?: string; chainId: number }>) {
+      if (!token.logoURI || token.logoURI.startsWith("ipfs://")) continue;
+      const uri = token.logoURI.startsWith("https://")
+        ? token.logoURI
+        : `https://raw.githubusercontent.com/sushiswap/list/master/logos/token-logos/token/${token.logoURI}`;
+      setLogo(token.chainId, token.address.toLowerCase(), uri);
+    }
   }
 
   if (ownList.status === "fulfilled" && Array.isArray(ownList.value)) {
-    ownList.value.forEach((token: { address: string; logoURI: string; chainId: number }) => {
-      const address = token.address.toLowerCase();
-
-      if (!logoDirectory[token.chainId]) {
-        logoDirectory[token.chainId] = {};
-      }
-
-      if (!logoDirectory[token.chainId][address] && token.logoURI && !token.logoURI.startsWith("ipfs://")) {
-        logoDirectory[token.chainId][address] = token.logoURI;
-      }
-    });
+    for (const token of ownList.value as Array<{ address: string; logoURI?: string; chainId: number }>) {
+      setLogo(token.chainId, token.address.toLowerCase(), token.logoURI);
+    }
   }
 
-  if (oneInchList) {
-    oneInchList.forEach((token: { address: string; logoURI: string; chainId: number }) => {
-      const address = token.address.toLowerCase();
-
-      if (!logoDirectory[token.chainId]) {
-        logoDirectory[token.chainId] = {};
+  for (let i = 0; i < oneInchChainIds.length; i++) {
+    const result = oneInch[i];
+    if (result.status !== "fulfilled" || !result.value || Array.isArray(result.value)) {
+      continue;
+    }
+    const chainId = oneInchChainIds[i];
+    for (const key in result.value) {
+      const token = result.value[key] as { address?: string; logoURI?: string } | undefined;
+      if (token?.address) {
+        setLogo(chainId, token.address.toLowerCase(), token.logoURI);
       }
-
-      if (!logoDirectory[token.chainId][address] && token.logoURI && !token.logoURI.startsWith("ipfs://")) {
-        logoDirectory[token.chainId][address] = token.logoURI;
-      }
-    });
+    }
   }
 
   for (const id in catalog.coins) {
@@ -201,10 +184,7 @@ export const compileTokenList = async (): Promise<TokenList> => {
       const chainId = geckoChainsMap[chain];
       if (!contract || !chainId) continue;
       const address = contract.toLowerCase();
-      if (!logoDirectory[chainId]) logoDirectory[chainId] = {};
-      if (!logoDirectory[chainId][address] && token.logoURI && !token.logoURI.startsWith("ipfs://")) {
-        logoDirectory[chainId][address] = token.logoURI;
-      }
+      setLogo(chainId, address, token.logoURI);
       const platformKey = `${chainId}:${address}`;
       if (!seenPlatforms.has(platformKey)) {
         seenPlatforms.add(platformKey);
@@ -213,20 +193,7 @@ export const compileTokenList = async (): Promise<TokenList> => {
     }
     if (platformTokens.length) geckoPlatformDirectory[id] = platformTokens;
 
-    const name = normalizeGeckoKey(token.name);
-    if (!logoDirectory[0]) logoDirectory[0] = {};
-    if (!logoDirectory[0][name] && token.logoURI && !token.logoURI.startsWith("ipfs://")) {
-      logoDirectory[0][name] = token.logoURI;
-    }
-  }
-
-  // normalize coingecko CDN domain — coin-images.coingecko.com is undocumented
-  // and serves stale images, assets.coingecko.com is the official domain per docs
-  // https://docs.coingecko.com/reference/coins-id
-  for (const chain in logoDirectory) {
-    for (const token in logoDirectory[chain]) {
-      logoDirectory[chain][token] = normalizeLogoUrl(logoDirectory[chain][token]);
-    }
+    setLogo(0, normalizeGeckoKey(token.name), token.logoURI);
   }
 
   return { tokens: logoDirectory, gecko: geckoLogoDirectory, geckoPlatforms: geckoPlatformDirectory };

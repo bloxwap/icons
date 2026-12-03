@@ -1,7 +1,7 @@
 import { config } from "dotenv";
 config();
 
-import { readdirSync } from "fs";
+import { existsSync, readdirSync } from "fs";
 import path from "path";
 import type { FitEnum } from "sharp";
 import sharp from "sharp";
@@ -12,6 +12,40 @@ import { fetchBufferWithTimeout } from "./async-timeout";
 
 const blacklistedDomains = ["shibawallet.pro"];
 const IMAGE_FETCH_TIMEOUT_MS = 8000;
+const FIT_VALUES = new Set<string>(["contain", "cover", "fill", "inside", "outside"]);
+const FORMAT_VALUES = new Set<string>(["webp", "png"]);
+
+// Lazy in-memory index mapping `assetsRoot -> Map<lowercaseStem, fullPath>` (or `null` if directory doesn't exist).
+// Eliminates O(N) synchronous readdirSync scans across 10k+ asset files on every request.
+const assetDirectoryIndex = new Map<string, Map<string, string> | null>();
+
+const getAssetDirectoryIndex = (assetsRoot: string): Map<string, string> | null => {
+  const cached = assetDirectoryIndex.get(assetsRoot);
+  if (cached !== undefined) {
+    return cached;
+  }
+  if (!existsSync(assetsRoot)) {
+    assetDirectoryIndex.set(assetsRoot, null);
+    return null;
+  }
+  const index = new Map<string, string>();
+  for (const file of readdirSync(assetsRoot)) {
+    const dotIndex = file.lastIndexOf(".");
+    const stem = (dotIndex > 0 ? file.slice(0, dotIndex) : file).toLowerCase();
+    index.set(stem, path.join(assetsRoot, file));
+  }
+  assetDirectoryIndex.set(assetsRoot, index);
+  return index;
+};
+
+export const hasLocalAsset = (src: string, assetsRoot: string): boolean => {
+  const index = getAssetDirectoryIndex(assetsRoot);
+  if (!index) return false;
+  const normalized = src.toLowerCase();
+  if (index.has(normalized)) return true;
+  const direct = path.join(assetsRoot, src);
+  return existsSync(direct);
+};
 
 interface ResizeParams {
   width: number | undefined;
@@ -20,28 +54,26 @@ interface ResizeParams {
   format: "webp" | "png";
 }
 
+const parsePositiveInt = (value: string | null): number | undefined => {
+  if (value === null) return undefined;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+};
+
 export function extractParams(req: Request): ResizeParams {
-  const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
-  const searchParams = new URL(fullUrl).searchParams;
+  const searchParams = new URL(req.originalUrl, "http://localhost").searchParams;
 
-  const width = searchParams.has("w") ? Number.parseInt(searchParams.get("w") ?? "0") : undefined;
-  const height = searchParams.has("h") ? Number.parseInt(searchParams.get("h") ?? "0") : undefined;
+  const width = parsePositiveInt(searchParams.get("w"));
+  const height = parsePositiveInt(searchParams.get("h"));
 
-  const fitEnum = ["contain", "cover", "fill", "inside", "outside"];
   let fit: keyof FitEnum = sharp.fit.contain;
-  if (searchParams.has("fit")) {
-    const fitParam = searchParams.get("fit") ?? "";
-    if (fitEnum.includes(fitParam)) {
-      fit = fitParam as keyof FitEnum;
-    }
+  const fitParam = searchParams.get("fit");
+  if (fitParam && FIT_VALUES.has(fitParam)) {
+    fit = fitParam as keyof FitEnum;
   }
-  const formatEnum = ["webp", "png"];
-  let format: "webp" | "png" = searchParams.has("format")
-    ? ((searchParams.get("format") ?? "webp") as "webp" | "png")
-    : ("webp" as "webp" | "png");
-  if (!formatEnum.includes(format)) {
-    format = "webp";
-  }
+
+  const formatParam = searchParams.get("format");
+  const format: "webp" | "png" = formatParam && FORMAT_VALUES.has(formatParam) ? (formatParam as "webp" | "png") : "webp";
 
   return { width, height, fit, format };
 }
@@ -81,10 +113,10 @@ export const resizeImageBuffer = async (params: ResizeParams, buffer: Buffer) =>
   };
 };
 
-export const resizeImage = async (params: ResizeParams, image: sharp.Sharp) => {
+export const resizeImage = async (params: ResizeParams, image: sharp.Sharp, knownFormat?: string) => {
   const { width, height, fit, format } = params;
   // determine if the image is a gif
-  const isGIF = (await image.metadata()).format === "gif";
+  const isGIF = (knownFormat ?? (await image.metadata()).format) === "gif";
   const sharpTransforms = isGIF
     ? sharp(await image.toBuffer(), { animated: true })
         .resize({
@@ -118,14 +150,9 @@ export const resizeImage = async (params: ResizeParams, image: sharp.Sharp) => {
 
 export const getCacheKey = (req: Request, ignoreQueryParams = false) => {
   try {
-    const fullUrl = `${req.protocol}://${req.get("host")}${req.originalUrl}`;
-    const url = new URL(fullUrl);
-    let fullPath: string;
-    if (!ignoreQueryParams) {
-      fullPath = (url.pathname + url.search).replace(/^\//, "").replace(/\/$/, "");
-    } else {
-      fullPath = url.pathname.replace(/^\//, "").replace(/\/$/, "");
-    }
+    const url = new URL(req.originalUrl, "http://localhost");
+    const rawPath = ignoreQueryParams ? url.pathname : url.pathname + url.search;
+    const fullPath = rawPath.replace(/^\//, "").replace(/\/$/, "");
     return sluggify(fullPath);
   } catch (err) {
     console.error(`[error] [getCacheKey] ${req.originalUrl}`, err);
@@ -202,7 +229,6 @@ const handleAssetImageResize = async (
       .send("BAD REQUEST");
   }
 
-  const resizeParams = extractParams(req);
   let _contentType: string;
   let _payload: Buffer;
   const cacheObject = await getCache(cacheKey);
@@ -222,6 +248,7 @@ const handleAssetImageResize = async (
         .send("NOT FOUND");
     }
 
+    const resizeParams = extractParams(req);
     const { payload, contentType } = await resizeImage(resizeParams, image);
     await setCache({ Key: cacheKey, Body: payload, ContentType: contentType });
     _contentType = contentType;
@@ -376,24 +403,33 @@ export const getResizeImageResponse = async (cacheKey: string, params: ResizePar
 };
 
 export function getSrcPath(src: string, assetsRoot: string) {
-  let srcPath = null;
-
-  readdirSync(assetsRoot).forEach((file) => {
-    const fileName = file.split(".");
-
-    fileName.pop();
-
-    if (fileName.join(".").toLowerCase() === src.toLowerCase()) {
-      srcPath = path.join(assetsRoot, file);
-    }
-  });
-
-  if (!srcPath) {
-    srcPath = path.join(assetsRoot, src);
-  }
-
-  return srcPath;
+  const index = getAssetDirectoryIndex(assetsRoot);
+  const matched = index?.get(src.toLowerCase());
+  return matched ?? path.join(assetsRoot, src);
 }
+
+export const getRemoteImageBuffer = async (src: string): Promise<{ buffer: Buffer; format: string } | null> => {
+  try {
+    if (!src.startsWith("http")) {
+      return null;
+    }
+    const lowerSrc = src.toLowerCase();
+    if (blacklistedDomains.some((domain) => lowerSrc.includes(domain))) {
+      return null;
+    }
+    const url = src.replace("/thumb/", "/large/");
+    const { buffer, contentType, ok, status, responseUrl } = await fetchBufferWithTimeout(url, IMAGE_FETCH_TIMEOUT_MS);
+    if (!ok || !contentType?.startsWith("image")) {
+      console.error(`[error] [getImage] invalid response ${status} ${contentType ?? "unknown"} ${responseUrl}`);
+      return null;
+    }
+    const metadata = await sharp(buffer).metadata();
+    return { buffer, format: metadata.format ?? "png" };
+  } catch (error) {
+    console.error(`[error] [getImage]`, error);
+    return null;
+  }
+};
 
 export const getImage = async (src: string, assetsRoot?: string) => {
   try {
@@ -403,18 +439,8 @@ export const getImage = async (src: string, assetsRoot?: string) => {
       await image.metadata();
       return image;
     } else if (src.startsWith("http")) {
-      if (blacklistedDomains.some((domain) => src.toLowerCase().includes(domain.toLowerCase()))) {
-        return null;
-      }
-      const url = src.replace("/thumb/", "/large/");
-      const { buffer, contentType, ok, status, responseUrl } = await fetchBufferWithTimeout(url, IMAGE_FETCH_TIMEOUT_MS);
-      if (!ok || !contentType?.startsWith("image")) {
-        console.error(`[error] [getImage] invalid response ${status} ${contentType ?? "unknown"} ${responseUrl}`);
-        return null;
-      }
-      const image = sharp(buffer);
-      await image.metadata();
-      return image;
+      const remote = await getRemoteImageBuffer(src);
+      return remote ? sharp(remote.buffer) : null;
     } else {
       return null;
     }

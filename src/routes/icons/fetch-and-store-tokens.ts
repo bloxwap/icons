@@ -5,6 +5,7 @@ import { TOKEN_LIST_CACHE_KEY, TokenList, compileTokenList } from "../token-list
 import { fetchBufferWithTimeout } from "../../utils/async-timeout";
 
 const TOKEN_IMAGE_FETCH_TIMEOUT_MS = 8000;
+const FETCH_CONCURRENCY = 8;
 
 export default async (req: Request, res: Response) => {
   const { authorization } = req.headers;
@@ -22,33 +23,46 @@ export default async (req: Request, res: Response) => {
       tokenList = await compileTokenList();
     }
 
-    let processed = 0;
+    const tasks: Array<{ key: string; imgUrl: string }> = [];
 
     for (const chain in tokenList.tokens) {
       for (const token in tokenList.tokens[chain]) {
         const imgUrl = tokenList.tokens[chain][token];
-        await fetchAndSaveTokenImage(`token/${chain}/${token}`, imgUrl);
-
-        processed++;
-        if (processed % 25 === 0) {
-          console.log(`processed ${processed}`);
+        if (imgUrl.startsWith("https://assets.coingecko.com")) {
+          tasks.push({ key: `token/${chain}/${token}`, imgUrl });
         }
       }
     }
 
     const geckoTokens = tokenList.gecko ?? {};
     for (const geckoId in geckoTokens) {
-      await fetchAndSaveTokenImage(`token/gecko/${geckoId}`, geckoTokens[geckoId]);
-
-      processed++;
-      if (processed % 25 === 0) {
-        console.log(`processed ${processed}`);
+      const imgUrl = geckoTokens[geckoId];
+      if (imgUrl.startsWith("https://assets.coingecko.com")) {
+        tasks.push({ key: `token/gecko/${geckoId}`, imgUrl });
       }
     }
 
-    return "success";
+    let processed = 0;
+    let cursor = 0;
+    const workerCount = Math.min(FETCH_CONCURRENCY, tasks.length);
+
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < tasks.length) {
+          const task = tasks[cursor++];
+          await fetchAndSaveTokenImage(task.key, task.imgUrl);
+          processed++;
+          if (processed % 25 === 0) {
+            console.log(`processed ${processed}`);
+          }
+        }
+      }),
+    );
+
+    return res.status(200).send("success");
   } catch (error: unknown) {
-    return JSON.stringify(error);
+    console.error("[error] [fetch-and-store-tokens]", error);
+    return res.status(500).json({ error: error instanceof Error ? error.message : String(error) });
   }
 };
 

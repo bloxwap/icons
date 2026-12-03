@@ -1,17 +1,26 @@
 import {ICON_STROKE_WIDTH, toSvg, type IconDefinition, type IconPaint} from '../core/index.js';
 
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
 // Android Expo Image's data-URL loader expects base64, not percent-encoded SVG.
 // Keep the browser serializer unchanged and avoid relying on Buffer/btoa in Hermes.
 function toDataUri(definition: IconDefinition, paint: IconPaint) {
-  const bytes = encodeURIComponent(toSvg(definition, paint)).replace(/%([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const svg = toSvg(definition, paint);
+  let bytes = svg;
+  for (let i = 0; i < svg.length; i++) {
+    if (svg.charCodeAt(i) > 127) {
+      bytes = encodeURIComponent(svg).replace(/%([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+      break;
+    }
+  }
   let encoded = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes.charCodeAt(i), b = bytes.charCodeAt(i + 1), c = bytes.charCodeAt(i + 2);
-    const bits = (a << 16) | ((b || 0) << 8) | (c || 0);
-    encoded += alphabet[(bits >>> 18) & 63] + alphabet[(bits >>> 12) & 63]
-      + (i + 1 < bytes.length ? alphabet[(bits >>> 6) & 63] : "=")
-      + (i + 2 < bytes.length ? alphabet[bits & 63] : "=");
+  const len = bytes.length;
+  for (let i = 0; i < len; i += 3) {
+    const a = bytes.charCodeAt(i), b = i + 1 < len ? bytes.charCodeAt(i + 1) : 0, c = i + 2 < len ? bytes.charCodeAt(i + 2) : 0;
+    const bits = (a << 16) | (b << 8) | c;
+    encoded += BASE64_ALPHABET[(bits >>> 18) & 63] + BASE64_ALPHABET[(bits >>> 12) & 63]
+      + (i + 1 < len ? BASE64_ALPHABET[(bits >>> 6) & 63] : "=")
+      + (i + 2 < len ? BASE64_ALPHABET[bits & 63] : "=");
   }
   return `data:image/svg+xml;base64,${encoded}`;
 }
@@ -43,7 +52,7 @@ export function iconSource(definition: IconDefinition, paint: IconPaint): Source
   let identity = identities.get(definition);
   if (identity === undefined) identities.set(definition, identity = nextIdentity++);
   // Cache hits serialize only paint, never the SVG geometry.
-  const key = JSON.stringify([identity, color, fill, strokeWidth, strokeLinecap, strokeLinejoin]);
+  const key = `${identity}|${strokeWidth}|${strokeLinecap}|${strokeLinejoin}|${color.length}:${color}|${fill}`;
   const cached = sources.get(key);
   if (cached) {
     sources.delete(key);
