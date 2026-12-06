@@ -54,6 +54,11 @@ test('serialization preserves paint, escapes attributes, and rejects invalid wid
   for (const strokeWidth of [NaN, Infinity, -1]) assert.throws(() => toSvg(check, {strokeWidth}), RangeError);
 });
 
+test('native sources encode non-ASCII SVG as UTF-8 base64', () => {
+  const source = iconSource({name: 'unicode', body: '<text>✓</text>'}, {});
+  assert.match(decodeNativeSvg(source.uri), /<text>✓<\/text>/);
+});
+
 test('native sources reuse equal paint and evict old entries after 256 custom variants', () => {
   const first = iconSource(check, {color: '#ff0000', strokeWidth: 2});
   assert.equal(first, iconSource(check, {strokeWidth: 2, color: '#ff0000'}));

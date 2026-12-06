@@ -14,7 +14,8 @@
     "docs:check": "turbo check --filter=@bloxwap/icons-docs",
     "docs:preview": "pnpm --filter @bloxwap/icons-docs preview",
     "docs:test": "pnpm --filter @bloxwap/icons-docs test",
-    "docs:test:dev": "pnpm --filter @bloxwap/icons-docs test:dev"
+    "docs:test:dev": "pnpm --filter @bloxwap/icons-docs test:dev",
+    "coverage": "pnpm --filter @bloxwap/icons coverage && node --experimental-test-coverage --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 --test tests/*.test.cjs tests/*.test.mjs"
   },
   "keywords": [],
   "author": "strobie",
