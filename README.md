@@ -1,124 +1,150 @@
-# Bloxwap icons
+<h1 align="center">Icons</h1>
 
-## Repository layout
+<p align="center"><strong>Curated interface and Pro chart icons for React, React Native, and SVG. <a href="https://bloxwap.github.io/icons/">Browse the icon gallery</a>.</strong></p>
 
-| Directory | Purpose |
+<p align="center">
+  <a href="https://www.npmjs.com/package/@bloxwap/icons"><img alt="npm version" src="https://img.shields.io/npm/v/@bloxwap/icons?color=blue&style=flat-square"></a>
+  <a href="https://www.npmjs.com/package/@bloxwap/icons"><img alt="npm downloads" src="https://img.shields.io/npm/dm/@bloxwap/icons.svg?style=flat-square"></a>
+  <a href="https://bundlejs.com/?q=@bloxwap/icons"><img alt="Bundle size" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdeno.bundlejs.com%2F%3Fq%3D%40bloxwap%2Ficons&amp;query=%24.size.compressedSize&amp;label=minzipped+size&amp;style=flat-square&amp;color=blue"></a>
+</p>
+
+## Features
+
+- **One reviewed catalog.** Interface and Pro chart artwork share the same geometry across every renderer; neither Lucide nor the chart library is a runtime dependency.
+- **React.** Native SVG elements with ordinary SVG props, configurable size, color, and stroke width, plus tree-shakeable barrel and per-icon entries.
+- **React Native.** One `expo-image` view with an inline SVG source, without an icon font, network artwork requests, or a `react-native-svg` tree.
+- **Other renderers.** Framework-independent definitions, SVG serialization, and raw SVG files use the same catalog.
+- **Accessible by default.** Icons are decorative unless given an accessible name; web and native renderers expose the appropriate labeling props.
+- **Separate image assets.** Token images, exchange logos, and brand artwork remain in the asset catalogs rather than the UI icon package.
+
+## Installation
+
+```sh
+npm install @bloxwap/icons
+```
+
+The package is ESM-only. Web icons require React 19. Native icons require React Native `>=0.81 <1` and also need the `expo-image` version supported by the app's Expo SDK:
+
+```sh
+npx expo install expo-image
+```
+
+## Release status
+
+`@bloxwap/icons@0.1.2` is published on npm and remains a pre-1.0 release.
+
+## Usage
+
+### React
+
+```tsx
+import {Check} from '@bloxwap/icons/react/check';
+
+export function ConfirmButton() {
+  return (
+    <button aria-label="Confirm">
+      <Check size={20} color="currentColor" />
+    </button>
+  );
+}
+```
+
+Web barrel imports from `@bloxwap/icons/react` work with bundlers that tree-shake. Explicit per-icon entries are also available.
+
+### React Native
+
+```tsx
+import {Check} from '@bloxwap/icons/native/check';
+
+<Check size={20} color="#00c853" accessibilityLabel="Confirmed" />;
+```
+
+Prefer per-icon native imports so Metro does not load the whole catalog. Native rendering and caching tradeoffs are documented in the [package guide](packages/icons/README.md).
+
+### SVG and other renderers
+
+```ts
+import {toSvg} from '@bloxwap/icons';
+import {Check} from '@bloxwap/icons/definitions/check';
+
+const svg = toSvg(Check, {color: 'currentColor', strokeWidth: 2});
+```
+
+Raw SVGs are exported from `@bloxwap/icons/svg/<name>.svg`. Pro chart components use a `Pro` prefix and `pro-` filenames; their default stroke width is 1.5, while interface icons default to 2.
+
+Icons are decorative by default. Name the containing control, or add `aria-label` on web or `accessibilityLabel` on native when the icon has independent meaning.
+
+## Documentation
+
+The [icon gallery and documentation](https://bloxwap.github.io/icons/) include searchable previews, installation, React and React Native guides, accessibility, and SVG downloads.
+
+The docs use Fumadocs and Next.js, with Markdown/MDX source in [`apps/docs/content/docs`](apps/docs/content/docs). See the [docs app guide](apps/docs/README.md) for browser tests, static preview, and GitHub Pages setup.
+
+## Development
+
+Use Node.js 24+ and pnpm 11.1.0, matching CI.
+
+| Path | Purpose |
 | --- | --- |
-| `assets/` | Brand, token, exchange, and platform images |
-| `packages/icons/` | Shared UI icon package, catalog, and SVGs |
-| `apps/docs/` | Fumadocs landing page and GitHub Pages documentation |
-| `src/` | Existing Express asset server |
+| [`packages/icons`](packages/icons/README.md) | Published `@bloxwap/icons` package, catalog, generated renderers, and SVGs |
+| [`apps/docs`](apps/docs/README.md) | Documentation site and interactive icon gallery |
+| [`assets`](assets) | Token, exchange, brand, and other image assets |
+| [`src`](src) | Express asset server |
 
-## Documentation website
-
-```sh
-pnpm install
-pnpm dev
-# Build the GitHub Pages export:
-NEXT_PUBLIC_BASE_PATH=/icons pnpm docs:build
-```
-
-The landing page shows icons audited from the Bloxwap monorepo and Pro chart
-library, with collection and category filters, size/stroke/color controls, React and native examples, and SVG downloads.
-See [the docs app guide](apps/docs/README.md) for verification, preview, and Pages
-setup. The site uses the shared Bloxwap HIG styles and Bloxwap Sans/Mono fonts.
-
-To refresh the reviewed consumer inventory from sibling checkouts:
+Install and verify the UI package from the repository root:
 
 ```sh
-node scripts/sync-consumer-icons.mjs ../monorepo ../chart-ts
-pnpm --filter @bloxwap/icons build
-```
-
-Normal docs builds use the committed catalog and usage snapshot, so sibling
-checkouts are not required. Development uses `http://127.0.0.1:3909`; the static
-preview uses `http://127.0.0.1:3918/icons/`.
-
-## UI library
-
-The shared UI icon library lives in [`packages/icons`](packages/icons/README.md).
-It supplies one curated catalog for React, React Native, and raw SVG consumers.
-
-Install the [published package](https://www.npmjs.com/package/@bloxwap/icons/v/0.1.0):
-
-```sh
-npm install @bloxwap/icons@0.1.0
-```
-
-To build and verify the library from source:
-
-```sh
-pnpm install
+pnpm install --frozen-lockfile
 pnpm --filter @bloxwap/icons build
 pnpm --filter @bloxwap/icons check
 pnpm --filter @bloxwap/icons test
 node scripts/pack-ui-icons.mjs
 ```
 
-The installable archive is written to `artifacts/bloxwap-icons-0.1.0.tgz`.
-See the [native verification fixture](fixtures/native/README.md) for device checks.
-The [migration guide](MIGRATION.md) explains consumer changes and release order;
-the [verification report](evidence/verification.md) records results and limits.
+The pack script writes a versioned archive to `artifacts/`. See the [native fixture](fixtures/native/README.md) for device checks and the [verification report](evidence/verification.md) for recorded results and limits.
 
-## npm releases through CI
+Run the docs locally at `http://127.0.0.1:3909`, or build and check the GitHub Pages export:
 
-`.github/workflows/publish_npm.yml` publishes when an `icons-v*` tag is pushed.
-The tag must match the version in `packages/icons/package.json`. The workflow
-checks generated files and types, runs package and release tests, builds and
-archives the package, then publishes that exact archive. Stable versions use
-`latest`; prereleases use `next`. The pack script uses the current package version.
+```sh
+pnpm docs:dev
+NEXT_PUBLIC_BASE_PATH=/icons pnpm docs:build
+NEXT_PUBLIC_BASE_PATH=/icons pnpm docs:check
+```
 
-All jobs use the Bloxwap Apple Silicon runners labeled
-`[self-hosted, macOS, ARM64]`, including npm publishing and Pages deployment.
-The organization runner group must allow this repository; public repositories
-need a group that permits public repository workflows. Fork pull requests do
-not execute on these persistent runners.
+Normal docs builds use the committed catalog and usage snapshot. To refresh that snapshot from sibling checkouts, run:
 
-Before the first CI release, ensure the organization `NPM_TOKEN` secret has
-package write access to `@bloxwap/icons` and permits direct automated publishing.
-The workflow exposes it only to authentication and publication steps. It verifies
-the token's identity before publishing; npm enforces its package permissions.
-Dry runs do not need the token. Keep the token renewed before expiry.
+```sh
+node scripts/sync-consumer-icons.mjs ../monorepo ../chart-ts
+pnpm --filter @bloxwap/icons build
+```
 
-[npm trusted publishing does not support self-hosted runners](https://docs.npmjs.com/trusted-publishers/),
-so this workflow uses token authentication and disables automatic provenance.
-[npm plans to remove direct publishing with granular tokens in January 2027](https://docs.npmjs.com/about-access-tokens/#direct-publishing-is-being-deprecated).
-Before that cutoff, migrate this job to `npm stage publish` followed by maintainer
-approval with 2FA, or revisit the runner policy for tokenless publishing.
+Review the resulting catalog and usage diff before release.
 
-The runners need Xcode Command Line Tools and GNU tar (`gtar`, provided by
-Homebrew `gnu-tar`) for GitHub Pages artifacts. Node 24 and pnpm 11.1.0 are set up
-by the workflows. Playwright installs Chromium without `--with-deps`; no workflow
-installs operating-system packages or uses `sudo`.
+### Releases
 
-For the next stable release, bump and commit the package version with the reviewed
-changes, then tag that commit (for example, `icons-v0.1.1`) and push the tag.
-The workflow can also be run manually against a release tag; its `dry_run` input
-defaults to true. A manual run on a branch is rejected.
+Push an `icons-v<version>` tag matching `packages/icons/package.json`. CI verifies generated files, types, tests, and the package archive before publishing that archive to npm. Stable versions use `latest`; prereleases use `next`. Manual workflow runs validate a release tag and default to a dry run.
+
+The self-hosted publish job uses an organization `NPM_TOKEN` and disables automatic provenance. npm's [direct publishing deprecation for granular tokens](https://docs.npmjs.com/about-access-tokens/#direct-publishing-is-being-deprecated) requires migrating this flow before January 2027; see [the workflow](.github/workflows/publish_npm.yml) for its current authentication and runner requirements.
 
 ## Asset server
 
-A simple icon server based on express and sharp. It uses ioredis to cache the icon binaries. An S3 compatible service is used to store the icons which are fetched on-demand from external sources.
+The separate Express and Sharp server resizes local and fetched images, with Redis caching and S3-compatible storage. Configure its services through [`example.env`](example.env); the UI package and docs do not require these credentials.
 
-Exchange icons live in `assets/exchanges` and are addressed by canonical exchange slug:
+Exchange and crypto card images use canonical asset names:
 
 ```text
 /icons/exchanges/binance?w=48&h=48
-```
-
-Crypto card icons live in `assets/crypto-cards` and are addressed by card id:
-
-```text
 /icons/crypto-cards/coinbase-one?w=48&h=48
 ```
 
-## Token catalog
+Token icons resolve the schema 2 `tokenlist/coingecko-catalog-v2.json` catalog through the DefiLlama SDK cache. The catalog supplies names, logo URLs, and contract/platform mappings keyed by CoinGecko ID. Local icons and existing image caches retain precedence; there is no `logos.json` or `all.json` fallback.
 
-Token icons read `tokenlist/coingecko-catalog-v2.json` through SDK cache. The
-schema 2 catalog provides names, logo URLs, and contract/platform mappings keyed
-by CoinGecko ID. Without R2 credentials the SDK reads the public dataset URL;
-configure R2 credentials before startup for direct reads. No `logos.json` or
-`all.json` fallback is used.
-Local icons and existing image caches retain their current precedence.
+Verify token catalog mappings with:
 
-Verify catalog mappings with `node --test tests/token-catalog.test.cjs`.
+```sh
+node --test tests/token-catalog.test.cjs
+```
+
+## License
+
+The UI icon package is [ISC AND MIT](packages/icons/LICENSE), with artwork attribution in [NOTICE](packages/icons/NOTICE). The root asset-server package declares [ISC](package.json).
