@@ -30,7 +30,7 @@
   --duration-slow: var(--hig-motion-duration-slow);
   --ease-spring: var(--hig-motion-easing-standard);
   --ease-standard: ease-out;
-  --control-h-sm: var(--hig-density-compact-control);
+  --control-h-sm: var(--hig-button);
   --icon-md: 16px;
   /* Exception: two landing-page layout steps wider than HIG's 48 px section spacing. */
   --docs-space-wide: 2.5rem;
@@ -57,4 +57,9 @@
   text-decoration: none; touch-action: manipulation;
 }
 .hig-button svg { flex: none; width: var(--icon-md); height: var(--icon-md); }
-.hig-button[data-shape='icon'] { width: var(--hig-control); min-width: 0; padding: 0; }
+.hig-button[data-shape='icon'] { width: var(--hig-button); min-width: var(--hig-button); padding: 0; }
+@media (pointer: coarse) {
+  :root { --control-h-sm: var(--hig-density-comfortable-target); }
+  .hig-button { min-height: var(--hig-density-comfortable-target); }
+  .hig-button[data-shape='icon'] { width: var(--hig-density-comfortable-target); min-width: var(--hig-density-comfortable-target); }
+}

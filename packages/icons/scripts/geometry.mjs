@@ -4,14 +4,14 @@ const tags = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', '
 const attributes = new Set(['d', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height', 'points', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'clip-rule', 'pathLength', 'stroke-dasharray']);
 const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 
-export function optimizeIcon(icon) {
+export function optimizeIcon(icon, optimizer = optimize) {
   for (const [tag, attrs] of icon.nodes) {
     if (!tags.has(tag) || Object.keys(attrs).some(key => !attributes.has(key))) throw new Error(`Unsupported geometry in ${icon.name}`);
   }
   const body = icon.nodes.map(([tag, attrs]) => `<${tag} ${Object.entries(attrs).map(([key, value]) => `${key}="${escape(value)}"`).join(' ')}/>`).join('');
   const document = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${icon.strokeWidth ?? 2}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   let nodes;
-  const optimized = optimize(document, {multipass: true, plugins: [
+  const optimized = optimizer(document, {multipass: true, plugins: [
     {name: 'preset-default', params: {overrides: {
       // Apple's SVG decoder misreads packed arc flags. Keep them separated.
       convertPathData: {noSpaceAfterFlags: false, floatPrecision: 3},

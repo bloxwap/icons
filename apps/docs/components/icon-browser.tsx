@@ -268,7 +268,7 @@ export function IconBrowser({
                   key={item.label}
                   aria-label={`${item.label} icons`}
                   aria-pressed={color === item.value}
-                  style={{ background: item.value }}
+                  style={{ backgroundColor: item.value }}
                   onClick={() => setColor(item.value)}
                 />
               ))}
@@ -286,7 +286,7 @@ export function IconBrowser({
           </pre>
           <div className="inspector-actions">
             <CopyButton key={`${selected.name}-${format}-${size}-${stroke}-${color}`} text={code} />
-            <a className="download-link" href={downloadHref} download={`${selected.name}.svg`}>
+            <a className="hig-button download-link" data-intent="ghost" href={downloadHref} download={`${selected.name}.svg`}>
               Download SVG ↗
             </a>
           </div>

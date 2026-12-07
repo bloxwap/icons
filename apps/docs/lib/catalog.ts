@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import manifest from '../../../packages/icons/manifest.json';
+import pkg from '../../../packages/icons/package.json';
 import usage from '../../../packages/icons/usage.json';
+
+export const packageVersion = pkg.version;
 
 export type Collection = 'bloxwap' | 'pro-chart';
 export type SourceRepository = keyof typeof usage.repositories;

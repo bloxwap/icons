@@ -20,16 +20,17 @@ export const ICON_STROKE_WIDTH = 2;
 const HTML_ENTITIES: Record<string, string> = {
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;',
 };
-
-const escapeAttribute = (value: string) => value.replace(/[&<>"']/g, character => HTML_ENTITIES[character]!);
+const UNSAFE_ATTR = /[&<>"']/;
+const escapeAttribute = (value: string) =>
+  UNSAFE_ATTR.test(value) ? value.replace(/[&<>"']/g, character => HTML_ENTITIES[character]!) : value;
 
 /** An SVG document, suitable for an image source, server response, or export. */
-export function toSvg(definition: IconDefinition, {
-  color = 'currentColor', fill = 'none', strokeWidth = definition.strokeWidth ?? ICON_STROKE_WIDTH,
-  strokeLinecap = 'round', strokeLinejoin = 'round',
-}: IconPaint = {}): string {
+export function toSvg(definition: IconDefinition, paint?: IconPaint): string {
+  const strokeWidth = paint?.strokeWidth ?? definition.strokeWidth ?? ICON_STROKE_WIDTH;
   if (!Number.isFinite(strokeWidth) || strokeWidth < 0) throw new RangeError('strokeWidth must be finite and nonnegative');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="${escapeAttribute(color)}" fill="${escapeAttribute(fill)}" stroke="${escapeAttribute(color)}" stroke-width="${strokeWidth}" stroke-linecap="${strokeLinecap}" stroke-linejoin="${strokeLinejoin}">${definition.body}</svg>`;
+  const color = paint?.color === undefined ? 'currentColor' : escapeAttribute(paint.color);
+  const fill = paint?.fill === undefined ? 'none' : escapeAttribute(paint.fill);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="${color}" fill="${fill}" stroke="${color}" stroke-width="${strokeWidth}" stroke-linecap="${paint?.strokeLinecap ?? 'round'}" stroke-linejoin="${paint?.strokeLinejoin ?? 'round'}">${definition.body}</svg>`;
 }
 
 /** URI-encode XML so # colors and accessibility text cannot break the source. */

@@ -1,0 +1,306 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const Module = require("node:module");
+const path = require("node:path");
+
+const distRoot = path.join(__dirname, "..", "dist");
+const asyncTimeoutPath = path.join(distRoot, "utils", "async-timeout.js");
+const s3ClientPath = path.join(distRoot, "utils", "s3-client.js");
+const rootRoutePath = path.join(distRoot, "routes", "index.js");
+const purgeRoutePath = path.join(distRoot, "routes", "purge.js");
+
+let s3SendMock = async () => ({});
+let deleteFileFromS3AndCacheMock = async () => true;
+let purgeCloudflareCacheMock = async () => true;
+let getCacheKeyFromUrlMock = url => (url.startsWith("https://") ? `key:${url}` : null);
+
+class MockCommand {
+  constructor(input) {
+    this.input = input;
+  }
+}
+
+const originalLoad = Module._load;
+Module._load = function mockedLoad(request, parent, isMain) {
+  if (request === "dotenv") return { config: () => ({}) };
+  if (request === "@aws-sdk/client-s3") {
+    return {
+      S3Client: class {
+        send(...args) {
+          return s3SendMock(...args);
+        }
+      },
+      HeadObjectCommand: class extends MockCommand {},
+      PutObjectCommand: class extends MockCommand {},
+      GetObjectCommand: class extends MockCommand {},
+      DeleteObjectCommand: class extends MockCommand {},
+    };
+  }
+  if (parent && parent.filename === purgeRoutePath) {
+    if (request === "../utils/cache-client") {
+      return {
+        deleteFileFromS3AndCache: (...args) => deleteFileFromS3AndCacheMock(...args),
+        purgeCloudflareCache: (...args) => purgeCloudflareCacheMock(...args),
+      };
+    }
+    if (request === "../utils/image-resize") {
+      return {
+        getCacheKeyFromUrl: (...args) => getCacheKeyFromUrlMock(...args),
+      };
+    }
+  }
+  return originalLoad.apply(this, arguments);
+};
+
+const asyncTimeout = require(asyncTimeoutPath);
+const s3Client = require(s3ClientPath);
+const rootRoute = require(rootRoutePath).default;
+const purgeRoute = require(purgeRoutePath).default;
+
+Module._load = originalLoad;
+
+function mockRes() {
+  return {
+    statusCode: 0,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    send(body) {
+      this.body = body;
+      return this;
+    },
+  };
+}
+
+test("async-timeout handles success, timeout, JSON fetches, and buffer fetches", async () => {
+  assert.equal(await asyncTimeout.withTimeout(Promise.resolve("ok"), 50, "fast"), "ok");
+  await assert.rejects(
+    asyncTimeout.withTimeout(new Promise(() => {}), 5, "slow"),
+    err => err instanceof asyncTimeout.TimeoutError && err.name === "TimeoutError" && /slow timed out after 5ms/.test(err.message),
+  );
+
+  // Branch where timer callback never had a timeout handle cleared (covered naturally via sync throw/resolve)
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (_url, { signal }) => {
+      assert(signal instanceof AbortSignal);
+      return {
+        ok: true,
+        status: 200,
+        url: "https://example.com/data.json",
+        headers: new Headers({ "content-type": "application/json" }),
+        json: async () => ({ hello: "world" }),
+      };
+    };
+    assert.deepEqual(await asyncTimeout.fetchJsonWithTimeout("https://example.com/data.json", 50), { hello: "world" });
+
+    // Non-ok JSON response
+    globalThis.fetch = async () => ({ ok: false, status: 503 });
+    await assert.rejects(asyncTimeout.fetchJsonWithTimeout("https://example.com/fail", 50), /Request failed with 503/);
+
+    // Abort timeout triggers AbortController.abort() in fetchJsonWithTimeout
+    let jsonAborted = false;
+    globalThis.fetch = (_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => {
+        jsonAborted = true;
+        reject(new Error("aborted"));
+      });
+    });
+    await assert.rejects(asyncTimeout.fetchJsonWithTimeout("https://example.com/hang", 5), /aborted/);
+    assert.equal(jsonAborted, true);
+
+    // OK buffer response
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      url: "https://example.com/img.png",
+      headers: new Headers({ "content-type": "image/png" }),
+      arrayBuffer: async () => Uint8Array.from([1, 2, 3]).buffer,
+    });
+    const bufOk = await asyncTimeout.fetchBufferWithTimeout("https://example.com/img.png", 50);
+    assert.equal(bufOk.ok, true);
+    assert.equal(bufOk.status, 200);
+    assert.equal(bufOk.contentType, "image/png");
+    assert.equal(bufOk.responseUrl, "https://example.com/img.png");
+    assert.deepEqual(bufOk.buffer, Buffer.from([1, 2, 3]));
+
+    // Non-ok buffer response
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 404,
+      url: "https://example.com/missing.png",
+      headers: new Headers(),
+    });
+    const bufMiss = await asyncTimeout.fetchBufferWithTimeout("https://example.com/missing.png", 50);
+    assert.equal(bufMiss.ok, false);
+    assert.equal(bufMiss.status, 404);
+    assert.equal(bufMiss.buffer.length, 0);
+
+    // Abort timeout in fetchBufferWithTimeout
+    let bufAborted = false;
+    globalThis.fetch = (_url, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => {
+        bufAborted = true;
+        reject(new Error("aborted"));
+      });
+    });
+    await assert.rejects(asyncTimeout.fetchBufferWithTimeout("https://example.com/hang.png", 5), /aborted/);
+    assert.equal(bufAborted, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("s3-client handles head, put, get, delete, 404 variants, empty bodies, and errors", async () => {
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    // doesFileExistInS3: hit, 404 variants (Code, name NotFound, name NoSuchKey, $metadata 404), unexpected error
+    s3SendMock = async () => ({});
+    assert.equal(await s3Client.doesFileExistInS3("k"), true);
+    for (const err of [
+      { Code: "NoSuchKey" },
+      { name: "NotFound" },
+      { name: "NoSuchKey" },
+      { $metadata: { httpStatusCode: 404 } },
+      null,
+      new Error("boom"),
+    ]) {
+      s3SendMock = async () => { throw err; };
+      assert.equal(await s3Client.doesFileExistInS3("k"), false);
+    }
+
+    // saveFileToS3: success & error
+    s3SendMock = async () => ({});
+    assert.equal(await s3Client.saveFileToS3({ Key: "k", Body: Buffer.from("a"), ContentType: "image/png" }), true);
+    s3SendMock = async () => { throw new Error("write fail"); };
+    assert.equal(await s3Client.saveFileToS3({ Key: "k", Body: Buffer.from("a"), ContentType: "image/png" }), false);
+
+    // getFileFromS3: success, missing Body, empty Body, missing ContentType, NotFound, generic error
+    s3SendMock = async () => ({
+      ContentType: "image/webp",
+      Body: { transformToByteArray: async () => Uint8Array.from([9, 8]) },
+    });
+    const got = await s3Client.getFileFromS3("k");
+    assert.deepEqual(got, { Body: Buffer.from([9, 8]), ContentType: "image/webp" });
+
+    s3SendMock = async () => ({ ContentType: "image/webp" });
+    assert.equal(await s3Client.getFileFromS3("k"), null);
+
+    s3SendMock = async () => ({
+      ContentType: "image/webp",
+      Body: { transformToByteArray: async () => new Uint8Array(0) },
+    });
+    assert.equal(await s3Client.getFileFromS3("k"), null);
+
+    s3SendMock = async () => ({
+      Body: { transformToByteArray: async () => Uint8Array.from([1]) },
+    });
+    assert.equal(await s3Client.getFileFromS3("k"), null);
+
+    s3SendMock = async () => { throw { name: "NotFound" }; };
+    assert.equal(await s3Client.getFileFromS3("k"), null);
+
+    s3SendMock = async () => { throw new Error("network"); };
+    assert.equal(await s3Client.getFileFromS3("k"), null);
+
+    // deleteFileFromS3: success & error
+    s3SendMock = async () => ({});
+    assert.equal(await s3Client.deleteFileFromS3("k"), true);
+    s3SendMock = async () => { throw new Error("del fail"); };
+    assert.equal(await s3Client.deleteFileFromS3("k"), false);
+
+    // Verify S3 abort timer callback executes when command times out
+    const origSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, _ms) => origSetTimeout(fn, 2);
+    try {
+      let aborted = false;
+      s3SendMock = (_cmd, { abortSignal }) => new Promise((_res, rej) => {
+        abortSignal.addEventListener("abort", () => {
+          aborted = true;
+          rej(new Error("s3 aborted"));
+        });
+      });
+      assert.equal(await s3Client.deleteFileFromS3("k"), false);
+      assert.equal(aborted, true);
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+    }
+  } finally {
+    console.error = origError;
+  }
+});
+
+test("root and purge routes enforce auth, validate input, purge caches, and report errors", async () => {
+  const rootRes = mockRes();
+  await rootRoute({}, rootRes);
+  assert.equal(rootRes.statusCode, 200);
+  assert.equal(rootRes.body, "");
+
+  const origAdmin = process.env.ADMIN_AUTH;
+  const origError = console.error;
+  const origLog = console.log;
+  process.env.ADMIN_AUTH = "secret-token";
+  console.error = () => {};
+  console.log = () => {};
+  try {
+    // Unauthorized (missing req/headers/wrong auth)
+    for (const req of [undefined, {}, { headers: { authorization: "wrong" } }]) {
+      const res = mockRes();
+      await purgeRoute(req, res);
+      assert.equal(res.statusCode, 403);
+      assert.equal(res.body, "UNAUTHORIZED");
+    }
+
+    const authHeaders = { authorization: "Llama secret-token" };
+    // Missing/invalid/empty urls
+    for (const body of [undefined, {}, { urls: "not-array" }, { urls: [] }]) {
+      const res = mockRes();
+      await purgeRoute({ headers: authHeaders, body }, res);
+      assert.equal(res.statusCode, 400);
+      assert.equal(res.body, "MISSING URL");
+    }
+
+    // Success (with a null cache key filtered out)
+    const deletedKeys = [];
+    deleteFileFromS3AndCacheMock = async key => {
+      deletedKeys.push(key);
+      return true;
+    };
+    purgeCloudflareCacheMock = async () => true;
+    const okRes = mockRes();
+    await purgeRoute({ headers: authHeaders, body: { urls: ["https://icons.llamao.fi/a", "invalid"] } }, okRes);
+    assert.equal(okRes.statusCode, 200);
+    assert.equal(okRes.body, "DONE");
+    assert.deepEqual(deletedKeys, ["key:https://icons.llamao.fi/a"]);
+
+    // Non-CF failure -> 500
+    deleteFileFromS3AndCacheMock = async () => false;
+    const s3FailRes = mockRes();
+    await purgeRoute({ headers: authHeaders, body: { urls: ["https://icons.llamao.fi/a"] } }, s3FailRes);
+    assert.equal(s3FailRes.statusCode, 500);
+    assert.equal(s3FailRes.body, "ERROR");
+
+    // CF failure -> 500
+    deleteFileFromS3AndCacheMock = async () => true;
+    purgeCloudflareCacheMock = async () => false;
+    const cfFailRes = mockRes();
+    await purgeRoute({ headers: authHeaders, body: { urls: ["https://icons.llamao.fi/a"] } }, cfFailRes);
+    assert.equal(cfFailRes.statusCode, 500);
+    assert.equal(cfFailRes.body, "ERROR");
+
+    // Exception -> 500
+    purgeCloudflareCacheMock = async () => { throw new Error("cf boom"); };
+    const throwRes = mockRes();
+    await purgeRoute({ headers: authHeaders, body: { urls: ["https://icons.llamao.fi/a"] } }, throwRes);
+    assert.equal(throwRes.statusCode, 500);
+    assert.equal(throwRes.body, "ERROR");
+  } finally {
+    console.error = origError;
+    console.log = origLog;
+    if (origAdmin === undefined) delete process.env.ADMIN_AUTH;
+    else process.env.ADMIN_AUTH = origAdmin;
+  }
+});

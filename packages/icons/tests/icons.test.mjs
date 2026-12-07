@@ -1,36 +1,77 @@
+import {registerHooks} from 'node:module';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, mkdtempSync, rmSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 import sharp from 'sharp';
-import * as icons from '../dist/react/index.js';
-import {toSvg, toDataUri} from '../dist/core/index.js';
-import {iconSource} from '../dist/native/source.js';
-import {Check as check} from '../dist/definitions/check.js';
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'expo-image') {
+      return {
+        url: 'data:text/javascript,export function Image() { return null; }',
+        shortCircuit: true,
+      };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const icons = await import('../dist/react/index.js');
+const native = await import('../dist/native/index.js');
+const {createIcon: createReactIcon} = await import('../dist/react/create-icon.js');
+const {createIcon: createNativeIcon} = await import('../dist/native/create-icon.js');
+const {toSvg, toDataUri} = await import('../dist/core/index.js');
+const {iconSource, resolveIconSource} = await import('../dist/native/source.js');
+const {Check: check} = await import('../dist/definitions/check.js');
 
 const catalog = JSON.parse(readFileSync(new URL('../catalog.json', import.meta.url)));
 const manifest = JSON.parse(readFileSync(new URL('../dist/manifest.json', import.meta.url)));
 const packageRoot = new URL('..', import.meta.url).pathname;
 
-test('decorative and named web icons have distinct accessibility semantics', () => {
+test('decorative and named web icons have distinct accessibility semantics, children, refs, and styles', () => {
   const hidden = renderToStaticMarkup(createElement(icons.Check, {size: 20}));
   assert.match(hidden, /aria-hidden="true"/);
   assert.match(hidden, /focusable="false"/);
   assert.match(hidden, /width="20" height="20"/);
+  assert.equal(icons.Check.displayName, 'checkIcon');
+
   const named = renderToStaticMarkup(createElement(icons.Check, {'aria-label': 'Saved', color: '#008844'}));
   assert.match(named, /role="img"/);
   assert.match(named, /aria-label="Saved"/);
   assert.doesNotMatch(named, /aria-hidden/);
+
+  const labelledBy = renderToStaticMarkup(createElement(icons.Check, {'aria-labelledby': 'save-heading'}));
+  assert.match(labelledBy, /role="img"/);
+  assert.match(labelledBy, /aria-labelledby="save-heading"/);
+  assert.doesNotMatch(labelledBy, /aria-hidden/);
+
+  const withChildren = renderToStaticMarkup(createElement(icons.Check, null, createElement('title', null, 'Done')));
+  assert.match(withChildren, /<title>Done<\/title>/);
+
+  const absNoStyle = icons.Check({size: '1em', absoluteStrokeWidth: true});
+  const absNoStyleAgain = icons.Check({size: '2em', absoluteStrokeWidth: true});
+  assert.equal(absNoStyle.props.style, absNoStyleAgain.props.style, 'reuses frozen non-scaling style object');
+  assert(Object.isFrozen(absNoStyle.props.style));
+  assert.match(renderToStaticMarkup(absNoStyle), /--bloxwap-icon-vector-effect:non-scaling-stroke/);
+
   const cssSized = renderToStaticMarkup(createElement(icons.Check, {size: '1em', absoluteStrokeWidth: true, className: 'status', style: {opacity: 0.5}}));
   assert.match(cssSized, /--bloxwap-icon-vector-effect:non-scaling-stroke/);
   assert.match(cssSized, /vector-effect="var\(--bloxwap-icon-vector-effect, none\)"/);
   assert.match(cssSized, /opacity:0.5/);
   assert.match(cssSized, /bloxwap-icon-check status/);
+
+  const ref = {current: null};
+  const withRef = icons.Check({ref});
+  assert.equal(withRef.props.ref, ref);
+
+  const customReactIcon = createReactIcon('custom', createElement('path', {d: 'M0 0'}));
+  assert.equal(customReactIcon.displayName, 'customIcon');
+  assert.match(renderToStaticMarkup(createElement(customReactIcon)), /stroke-width="2"/);
 });
 
 test('all aliases share their canonical component rather than duplicating artwork', () => {
@@ -46,27 +87,69 @@ test('all aliases share their canonical component rather than duplicating artwor
   }
 });
 
-test('serialization preserves paint, escapes attributes, and rejects invalid widths', () => {
-  const svg = toSvg(check, {color: '#11aa33', strokeWidth: 3, fill: 'none'});
-  assert.match(svg, /stroke="#11aa33" stroke-width="3"/);
+test('serialization preserves paint, escapes all XML attribute entities, and rejects invalid widths', () => {
+  const svg = toSvg(check, {color: '#11aa33', strokeWidth: 3, fill: 'none', strokeLinecap: 'square', strokeLinejoin: 'bevel'});
+  assert.match(svg, /stroke="#11aa33" stroke-width="3" stroke-linecap="square" stroke-linejoin="bevel"/);
   assert.equal(decodeURIComponent(toDataUri(check).split(',')[1]), toSvg(check));
-  assert.match(toSvg(check, {color: '"<>&'}), /stroke="&quot;&lt;&gt;&amp;"/);
-  for (const strokeWidth of [NaN, Infinity, -1]) assert.throws(() => toSvg(check, {strokeWidth}), RangeError);
+  assert.equal(decodeURIComponent(toDataUri(check, {color: '#123456'}).split(',')[1]), toSvg(check, {color: '#123456'}));
+  const escaped = toSvg(check, {color: `'"<>&`, fill: `'&"<>`});
+  assert.match(escaped, /color="&apos;&quot;&lt;&gt;&amp;"/);
+  assert.match(escaped, /fill="&apos;&amp;&quot;&lt;&gt;"/);
+  assert.match(escaped, /stroke="&apos;&quot;&lt;&gt;&amp;"/);
+  assert.match(toSvg(check, {strokeWidth: 0}), /stroke-width="0"/);
+  for (const strokeWidth of [NaN, Infinity, -Infinity, -1]) assert.throws(() => toSvg(check, {strokeWidth}), RangeError);
 });
 
-test('native sources encode non-ASCII SVG as UTF-8 base64', () => {
-  const source = iconSource({name: 'unicode', body: '<text>✓</text>'}, {});
-  assert.match(decodeNativeSvg(source.uri), /<text>✓<\/text>/);
+test('native sources encode ASCII and non-ASCII SVG via btoa and portable base64 fallback', () => {
+  const unicodeDef = {name: 'unicode', body: '<text>✓ é</text>'};
+  const source = iconSource(unicodeDef);
+  assert.match(decodeNativeSvg(source.uri), /<text>✓ é<\/text>/);
+  assert.equal(iconSource(unicodeDef), source, 'default WeakMap hit when paint is omitted');
+
+  // Exercise portable base64 fallback (minimal JS runtime without global btoa) across all mod-3 lengths + non-ASCII
+  const origBtoa = Object.getOwnPropertyDescriptor(globalThis, 'btoa');
+  Object.defineProperty(globalThis, 'btoa', {value: undefined, configurable: true, writable: true});
+  try {
+    for (const [label, body] of [
+      ['mod0', '<path d="M0 0"/>'],
+      ['mod1', '<path d="M0 0h1"/>'],
+      ['mod2', '<path d="M0 0h12"/>'],
+      ['unicode', '<text>✓ é</text>'],
+    ]) {
+      const def = {name: `fallback-${label}`, body};
+      const fallback = iconSource(def, {color: '#112233'});
+      assert.equal(decodeNativeSvg(fallback.uri), toSvg(def, {color: '#112233'}), label);
+    }
+  } finally {
+    if (origBtoa) Object.defineProperty(globalThis, 'btoa', origBtoa);
+    else delete globalThis.btoa;
+  }
 });
 
-test('native sources reuse equal paint and evict old entries after 256 custom variants', () => {
+test('native sources reuse MRU and non-MRU LRU entries and evict oldest after 256 custom variants', () => {
   const first = iconSource(check, {color: '#ff0000', strokeWidth: 2});
+  // Immediate MRU hit (key === lastKey fast path)
   assert.equal(first, iconSource(check, {strokeWidth: 2, color: '#ff0000'}));
   assert(Object.isFrozen(first));
-  const changed = iconSource(check, {color: '#00ff00'});
-  assert.notEqual(first.uri, changed.uri);
-  for (let i = 0; i < 257; i++) iconSource(check, {color: `rgb(${i % 256},${Math.floor(i / 256)},0)`});
+
+  const second = iconSource(check, {color: '#00ff00'});
+  assert.notEqual(first.uri, second.uri);
+
+  // Non-MRU LRU hit promotes `first` back to MRU (key !== lastKey && sources.get(key) hit)
+  assert.equal(first, iconSource(check, {color: '#ff0000', strokeWidth: 2}));
+
+  // 255 new variants should keep `first` alive (just promoted), while evicting `second`
+  for (let i = 0; i < 255; i++) iconSource(check, {color: `rgb(${i % 256},${Math.floor(i / 256)},1)`});
+  assert.equal(first, iconSource(check, {color: '#ff0000', strokeWidth: 2}), 'promoted entry survives 255 inserts');
+
+  // 256 more variants evict `first`
+  for (let i = 0; i < 256; i++) iconSource(check, {color: `rgb(${i % 256},${Math.floor(i / 256)},2)`});
   assert.notEqual(first, iconSource(check, {color: '#ff0000', strokeWidth: 2}));
+
+  // Direct positional helper covers default and custom strokeLinecap/strokeLinejoin
+  const customCaps = resolveIconSource(check, '#000000', 'none', 2, 'butt', 'miter');
+  assert.match(decodeNativeSvg(customCaps.uri), /stroke-linecap="butt" stroke-linejoin="miter"/);
+  assert.equal(resolveIconSource(check, '#000000', 'none', 2, 'round', 'round'), iconSource(check));
 });
 
 test('default native sources survive full-catalog rerenders and custom paint churn', async () => {
@@ -91,45 +174,92 @@ test('native source keys distinguish chart defaults from explicit stroke widths'
   assert.match(decodeNativeSvg(iconSource(sameGeometry, {}).uri), /stroke-width="3"/);
 });
 
-test('native icons produce one image view with vector paint and no SVG child tree', async () => {
-  const temporary = mkdtempSync(join(packageRoot, '.test-native-'));
-  try {
-    const path = join(temporary, 'native.mjs');
-    await build({entryPoints: [join(packageRoot, 'dist/native/index.js')], outfile: path, bundle: true, platform: 'node', format: 'esm', external: ['react'],
-      plugins: [{name: 'native-image-host', setup(builder) {
-        builder.onResolve({filter: /^expo-image$/}, () => ({path: 'expo-image', namespace: 'fixture'}));
-        builder.onLoad({filter: /.*/, namespace: 'fixture'}, () => ({contents: 'export function Image() {}', loader: 'js'}));
-      }}]});
-    const native = await import(pathToFileURL(path));
-    for (const entry of manifest.icons) {
-      const element = native[entry.symbol]({size: 20, color: '#abcdef', strokeWidth: 2.5});
-      assert.equal(element.type.name, 'Image');
-      assert.equal(element.props.children, undefined);
-      assert.equal(element.props.accessible, false);
-      assert.equal(element.props.cachePolicy, 'memory');
-      assert.equal(element.props.transition, 0);
-      assert.equal(element.props.tintColor, '#abcdef');
-      assert.match(decodeNativeSvg(element.props.source.uri), /stroke="#000000" stroke-width="2.5"/);
-      assert.deepEqual(element.props.style[0], {width: 20, height: 20, flexShrink: 0});
-    }
-    const named = native.Check({accessibilityLabel: 'Saved', size: 12, absoluteStrokeWidth: true, testID: 'saved'});
-    assert.equal(named.props.accessible, true);
-    assert.equal(named.props.accessibilityRole, 'image');
-    assert.equal(named.props.testID, 'saved');
-    assert.match(decodeNativeSvg(named.props.source.uri), /stroke-width="4"/);
-    assert.equal(native.Check({size: 0}), null);
-    const dark = native.ProFib({color: '#ffffff'});
-    const light = native.ProFib({color: '#000000', size: 48});
-    assert.equal(dark.props.source, light.props.source, 'tint and size changes reuse vector geometry');
-    assert.match(decodeNativeSvg(dark.props.source.uri), /stroke-width="1.5"/);
-    const filled = native.ProCursorDot({color: '#008844', fill: '#ff0000'});
-    assert.equal(filled.props.tintColor, undefined);
-    assert.match(decodeNativeSvg(filled.props.source.uri), /color="#008844" fill="#ff0000"/);
-    const ref = {current: null};
-    assert.equal(native.Check({ref}).props.ref, ref);
-    for (const [alias, canonical] of Object.entries(catalog.aliases)) assert.equal(native[alias], native[canonical]);
-    assert.equal(native.ProStar, native.ProIcon);
-  } finally {rmSync(temporary, {recursive: true, force: true});}
+test('native icons produce one image view with full tint, fill, dimension, style, and a11y coverage', () => {
+  for (const entry of manifest.icons) {
+    const element = native[entry.symbol]({size: 20, color: '#abcdef', strokeWidth: 2.5});
+    assert.equal(element.type.name, 'Image');
+    assert.equal(element.props.children, undefined);
+    assert.equal(element.props.accessible, false);
+    assert.equal(element.props.accessibilityRole, undefined);
+    assert.equal(element.props.accessibilityElementsHidden, true);
+    assert.equal(element.props.importantForAccessibility, 'no-hide-descendants');
+    assert.equal(element.props.cachePolicy, 'memory');
+    assert.equal(element.props.transition, 0);
+    assert.equal(element.props.tintColor, '#abcdef');
+    assert.match(decodeNativeSvg(element.props.source.uri), /stroke="#000000" stroke-width="2.5"/);
+    assert.deepEqual(element.props.style, {width: 20, height: 20, flexShrink: 0});
+    assert(Object.isFrozen(element.props.style));
+  }
+
+  // Referential equality on square boxStyle & custom style array merging
+  const sq1 = native.Check({size: 24});
+  const sq2 = native.Check({});
+  assert.equal(sq1.props.style, sq2.props.style, 'square base style object is reused');
+  const customStyle = {opacity: 0.5};
+  const withStyle = native.Check({size: 24, style: customStyle});
+  assert.deepEqual(withStyle.props.style, [sq1.props.style, customStyle]);
+
+  // Exercise MAX_SIZE_STYLES (64) cap so bounded cache does not grow unboundedly
+  for (let size = 1; size <= 70; size++) {
+    const el = native.Check({size});
+    assert.deepEqual(el.props.style, {width: size, height: size, flexShrink: 0});
+  }
+
+  // Non-square width !== height with and without absoluteStrokeWidth
+  const rect = native.Check({width: 48, height: 12, absoluteStrokeWidth: true, strokeLinecap: 'square', strokeLinejoin: 'bevel'});
+  assert.deepEqual(rect.props.style, {width: 48, height: 12, flexShrink: 0});
+  assert.match(decodeNativeSvg(rect.props.source.uri), /stroke-width="4" stroke-linecap="square" stroke-linejoin="bevel"/);
+
+  // Named / accessible icon
+  const named = native.Check({accessibilityLabel: 'Saved', size: 12, absoluteStrokeWidth: true, testID: 'saved'});
+  assert.equal(named.props.accessible, true);
+  assert.equal(named.props.accessibilityRole, 'image');
+  assert.equal(named.props.accessibilityElementsHidden, false);
+  assert.equal(named.props.importantForAccessibility, 'yes');
+  assert.equal(named.props.testID, 'saved');
+  assert.match(decodeNativeSvg(named.props.source.uri), /stroke-width="4"/);
+
+  // Invalid dimensions return null
+  for (const invalid of [
+    {size: 0}, {size: -4}, {size: NaN}, {size: Infinity},
+    {width: 24, height: 0}, {width: 0, height: 24},
+    {width: 24, height: -1}, {width: 24, height: NaN}, {width: 24, height: Infinity},
+  ]) {
+    assert.equal(native.Check(invalid), null, JSON.stringify(invalid));
+  }
+
+  // Tinted vector reuse across color & size changes
+  const dark = native.ProFib({color: '#ffffff'});
+  const light = native.ProFib({color: '#000000', size: 48});
+  assert.equal(dark.props.source, light.props.source, 'tint and size changes reuse vector geometry');
+  assert.match(decodeNativeSvg(dark.props.source.uri), /stroke-width="1.5"/);
+
+  // Tinted fill === 'currentColor' and fill === color render black SVG fill + native tintColor
+  const currentFill = native.Check({color: '#00ff3f', fill: 'currentColor'});
+  assert.equal(currentFill.props.tintColor, '#00ff3f');
+  assert.match(decodeNativeSvg(currentFill.props.source.uri), /color="#000000" fill="#000000" stroke="#000000"/);
+
+  const matchingFill = native.Check({color: '#35b5ff', fill: '#35b5ff'});
+  assert.equal(matchingFill.props.tintColor, '#35b5ff');
+  assert.match(decodeNativeSvg(matchingFill.props.source.uri), /color="#000000" fill="#000000" stroke="#000000"/);
+  assert.equal(currentFill.props.source, matchingFill.props.source, 'matching tint fills share cached black vector');
+
+  // Explicit two-color fill disables tintColor and writes SVG colors directly
+  const filled = native.ProCursorDot({color: '#008844', fill: '#ff0000'});
+  assert.equal(filled.props.tintColor, undefined);
+  assert.match(decodeNativeSvg(filled.props.source.uri), /color="#008844" fill="#ff0000"/);
+
+  // React 19 ref forwarding & displayName
+  const ref = {current: null};
+  assert.equal(native.Check({ref}).props.ref, ref);
+  assert.equal(native.Check.displayName, 'checkIcon');
+
+  // Direct createNativeIcon invocation & aliases
+  const customNative = createNativeIcon({name: 'custom-native', body: '<path d="M0 0"/>'});
+  assert.equal(customNative.displayName, 'custom-nativeIcon');
+  assert.equal(customNative({}).type.name, 'Image');
+  for (const [alias, canonical] of Object.entries(catalog.aliases)) assert.equal(native[alias], native[canonical]);
+  assert.equal(native.ProStar, native.ProIcon);
 });
 
 test('every icon renders identically on web and the native SVG source', async () => {
@@ -137,9 +267,9 @@ test('every icon renders identically on web and the native SVG source', async ()
     const definition = (await import(`../dist/definitions/${name}.js`))[symbol];
     for (const [size, color, strokeWidth] of [[16, '#000000', 1.5], [24, '#00a860', 2], [48, '#ffffff', 3]]) {
       const web = renderToStaticMarkup(createElement(icons[symbol], {size, color, strokeWidth}));
-      const native = toSvg(definition, {color, strokeWidth});
+      const nativeSvg = toSvg(definition, {color, strokeWidth});
       const render = svg => sharp(Buffer.from(svg)).resize(size * 2, size * 2).ensureAlpha().raw().toBuffer();
-      assert.deepEqual(await render(web), await render(native), `${name} at ${size}px`);
+      assert.deepEqual(await render(web), await render(nativeSvg), `${name} at ${size}px`);
     }
   }
 });
@@ -207,5 +337,5 @@ test('consumer catalog is complete and chart defaults, fills, and dashed lines s
 
 function decodeNativeSvg(uri) {
   assert.match(uri, /^data:image\/svg\+xml;base64,/);
-  return Buffer.from(uri.split(",")[1], "base64").toString("utf8");
+  return Buffer.from(uri.split(',')[1], 'base64').toString('utf8');
 }

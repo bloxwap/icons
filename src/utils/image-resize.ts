@@ -15,11 +15,13 @@ const IMAGE_FETCH_TIMEOUT_MS = 8000;
 const FIT_VALUES = new Set<string>(["contain", "cover", "fill", "inside", "outside"]);
 const FORMAT_VALUES = new Set<string>(["webp", "png"]);
 
-// Lazy in-memory index mapping `assetsRoot -> Map<lowercaseStem, fullPath>` (or `null` if directory doesn't exist).
-// Eliminates O(N) synchronous readdirSync scans across 10k+ asset files on every request.
-const assetDirectoryIndex = new Map<string, Map<string, string> | null>();
+// Lazy in-memory index mapping `assetsRoot -> { stems, files }` (or `null` if directory doesn't exist).
+// Eliminates O(N) synchronous readdirSync scans and redundant existsSync syscalls on misses.
+type AssetDirectoryIndex = { stems: Map<string, string>; files: Set<string> };
+const assetDirectoryIndex = new Map<string, AssetDirectoryIndex | null>();
+const imageFormatCache = new WeakMap<sharp.Sharp, string>();
 
-const getAssetDirectoryIndex = (assetsRoot: string): Map<string, string> | null => {
+const getAssetDirectoryIndex = (assetsRoot: string): AssetDirectoryIndex | null => {
   const cached = assetDirectoryIndex.get(assetsRoot);
   if (cached !== undefined) {
     return cached;
@@ -28,23 +30,24 @@ const getAssetDirectoryIndex = (assetsRoot: string): Map<string, string> | null 
     assetDirectoryIndex.set(assetsRoot, null);
     return null;
   }
-  const index = new Map<string, string>();
+  const stems = new Map<string, string>();
+  const files = new Set<string>();
   for (const file of readdirSync(assetsRoot)) {
+    files.add(file);
     const dotIndex = file.lastIndexOf(".");
     const stem = (dotIndex > 0 ? file.slice(0, dotIndex) : file).toLowerCase();
-    index.set(stem, path.join(assetsRoot, file));
+    stems.set(stem, path.join(assetsRoot, file));
   }
-  assetDirectoryIndex.set(assetsRoot, index);
-  return index;
+  const entry = { stems, files };
+  assetDirectoryIndex.set(assetsRoot, entry);
+  return entry;
 };
 
 export const hasLocalAsset = (src: string, assetsRoot: string): boolean => {
   const index = getAssetDirectoryIndex(assetsRoot);
   if (!index) return false;
   const normalized = src.toLowerCase();
-  if (index.has(normalized)) return true;
-  const direct = path.join(assetsRoot, src);
-  return existsSync(direct);
+  return index.stems.has(normalized) || index.files.has(src);
 };
 
 interface ResizeParams {
@@ -115,8 +118,8 @@ export const resizeImageBuffer = async (params: ResizeParams, buffer: Buffer) =>
 
 export const resizeImage = async (params: ResizeParams, image: sharp.Sharp, knownFormat?: string) => {
   const { width, height, fit, format } = params;
-  // determine if the image is a gif
-  const isGIF = (knownFormat ?? (await image.metadata()).format) === "gif";
+  // determine if the image is a gif (reuse cached metadata format from getImage when available)
+  const isGIF = (knownFormat ?? imageFormatCache.get(image) ?? (await image.metadata()).format) === "gif";
   const sharpTransforms = isGIF
     ? sharp(await image.toBuffer(), { animated: true })
         .resize({
@@ -404,7 +407,7 @@ export const getResizeImageResponse = async (cacheKey: string, params: ResizePar
 
 export function getSrcPath(src: string, assetsRoot: string) {
   const index = getAssetDirectoryIndex(assetsRoot);
-  const matched = index?.get(src.toLowerCase());
+  const matched = index?.stems.get(src.toLowerCase());
   return matched ?? path.join(assetsRoot, src);
 }
 
@@ -436,11 +439,15 @@ export const getImage = async (src: string, assetsRoot?: string) => {
     if (assetsRoot) {
       const srcPath = getSrcPath(src, assetsRoot);
       const image = sharp(srcPath);
-      await image.metadata();
+      const metadata = await image.metadata();
+      if (metadata.format) imageFormatCache.set(image, metadata.format);
       return image;
     } else if (src.startsWith("http")) {
       const remote = await getRemoteImageBuffer(src);
-      return remote ? sharp(remote.buffer) : null;
+      if (!remote) return null;
+      const image = sharp(remote.buffer);
+      imageFormatCache.set(image, remote.format);
+      return image;
     } else {
       return null;
     }

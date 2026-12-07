@@ -7,6 +7,8 @@ export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'ref'> {
 }
 export type IconComponent = (props: IconProps) => ReactNode;
 
+const NON_SCALING_STYLE = Object.freeze({'--bloxwap-icon-vector-effect': 'non-scaling-stroke'}) as SVGProps<SVGSVGElement>['style'];
+
 /** Non-overloaded SVG primitive helper to keep typechecking fast and generated modules compact. */
 export function el(tag: string, props: Record<string, string | number>): ReactNode {
   return createElement(tag, props);
@@ -18,16 +20,21 @@ export function createIcon(name: string, geometry: ReactNode, defaultStrokeWidth
   function Icon({size = 24, color = 'currentColor', strokeWidth = defaultStrokeWidth,
     absoluteStrokeWidth = false, children, className, ...props}: IconProps) {
     const named = !!(props['aria-label'] || props['aria-labelledby']);
-    return createElement('svg', {
+    const svgProps: SVGProps<SVGSVGElement> = {
       xmlns: 'http://www.w3.org/2000/svg', width: size, height: size,
       viewBox: '0 0 24 24', fill: 'none', color, stroke: color, strokeWidth,
       strokeLinecap: 'round', strokeLinejoin: 'round', focusable: false,
       'aria-hidden': named ? undefined : true, role: named ? 'img' : undefined,
       ...props,
-      // vector-effect works with CSS sizes and non-square dimensions too.
-      ...(absoluteStrokeWidth ? {strokeWidth, style: {...props.style, '--bloxwap-icon-vector-effect': 'non-scaling-stroke'} as SVGProps<SVGSVGElement>['style']} : {}),
       className: className ? `${baseClassName} ${className}` : baseClassName,
-    }, geometry, children);
+    };
+    // vector-effect works with CSS sizes and non-square dimensions too.
+    if (absoluteStrokeWidth) {
+      svgProps.style = props.style ? {...props.style, ...NON_SCALING_STYLE} : NON_SCALING_STYLE;
+    }
+    return children === undefined
+      ? createElement('svg', svgProps, geometry)
+      : createElement('svg', svgProps, geometry, children);
   }
   Icon.displayName = `${name}Icon`;
   return Icon;

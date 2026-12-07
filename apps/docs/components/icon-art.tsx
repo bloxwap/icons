@@ -1,5 +1,16 @@
 import type { CatalogIcon } from '@/lib/catalog';
 
+const markupCache = new Map<string, { __html: string }>();
+
+function cachedMarkup(body: string): { __html: string } {
+  let entry = markupCache.get(body);
+  if (!entry) {
+    entry = { __html: body };
+    markupCache.set(body, entry);
+  }
+  return entry;
+}
+
 export function IconArt({
   icon,
   size = 24,
@@ -24,7 +35,7 @@ export function IconArt({
       strokeWidth={stroke ?? icon.strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
-      dangerouslySetInnerHTML={{ __html: icon.body }}
+      dangerouslySetInnerHTML={cachedMarkup(icon.body)}
     />
   );
 }

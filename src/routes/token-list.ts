@@ -204,12 +204,13 @@ export default async (res: Response) => {
     const cached = await getCache(TOKEN_LIST_CACHE_KEY);
     if (cached) {
       const { Body, ContentType } = cached;
+      const cacheControl = forEveryIntervalOf(3600);
       res
         .status(200)
         .set({
           "content-type": ContentType,
-          "Cache-Control": forEveryIntervalOf(3600),
-          "CDN-Cache-Control": forEveryIntervalOf(3600),
+          "Cache-Control": cacheControl,
+          "CDN-Cache-Control": cacheControl,
         })
         .send(Body);
       return;
@@ -229,12 +230,13 @@ export default async (res: Response) => {
       ttlForEveryIntervalOf(3600),
     );
 
+    const cacheControl = forEveryIntervalOf(3600);
     res
       .status(200)
       .set({
         "content-type": "application/json",
-        "Cache-Control": forEveryIntervalOf(3600),
-        "CDN-Cache-Control": forEveryIntervalOf(3600),
+        "Cache-Control": cacheControl,
+        "CDN-Cache-Control": cacheControl,
       })
       .send(payload);
     return;

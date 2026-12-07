@@ -92,6 +92,8 @@ test('mobile layout, touch selection, and keyboard controls', async ({ page }) =
   await page.goto('./docs/react/');
   await expect(page.getByRole('heading', { name: 'React', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: 'test-results/mobile-docs.png', fullPage: true });
 });
 
 test('desktop visual capture and clipboard failure feedback', async ({ page }) => {
@@ -104,6 +106,10 @@ test('desktop visual capture and clipboard failure feedback', async ({ page }) =
   await page.evaluate(() => { Object.defineProperty(navigator.clipboard, 'writeText', { value: () => Promise.reject(new Error('Denied')) }); });
   await page.locator('.icon-inspector').getByRole('button', { name: 'Copy code', exact: true }).click();
   await expect(page.locator('.icon-inspector .copy-status')).toContainText('Select the code to copy it manually');
+  await page.goto('./docs/getting-started/');
+  await expect(page.getByRole('heading', { name: 'Getting started', exact: true })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: 'test-results/desktop-docs.png', fullPage: true });
 });
 
 test('Bloxwap and Pro chart collections match audited usage and preserve chart geometry', async ({ page }) => {
@@ -122,5 +128,82 @@ test('Bloxwap and Pro chart collections match audited usage and preserve chart g
   await page.getByRole('button', { name: 'SVG', exact: true }).click();
   await expect(page.locator('.icon-code')).toContainText('stroke-width="1.5"');
   await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('shared controls use Bloxwap fonts, accessible targets, and current install commands', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('./');
+  const action = page.getByRole('link', { name: 'Explore the icons' });
+  expect(await action.evaluate(element => getComputedStyle(element).fontFamily)).toMatch(/Bloxwap/);
+  expect(await page.locator('.install-command').evaluate(element => getComputedStyle(element).fontFamily)).toMatch(/Bloxwap/);
+  for (const selector of [
+    '.hero-actions .hig-button',
+    '.package-install [role="tab"]',
+    '.install-command .copy-btn',
+    '.code-toolbar .copy-btn',
+    'button[data-search-full]',
+    '.collection-filters button',
+    '.category-filters button',
+    '.format-tabs button',
+    '.color-controls button',
+    '.icon-source',
+    '.download-link',
+    '.footer-col a',
+  ]) {
+    const targets = await page.locator(selector).evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).minHeight)));
+    expect(targets.length, selector).toBeGreaterThan(0);
+    expect(Math.min(...targets), selector).toBeGreaterThanOrEqual(44);
+  }
+  const bun = page.getByRole('tab', { name: 'bun', exact: true });
+  const npm = page.getByRole('tab', { name: 'npm', exact: true });
+  await bun.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(npm).toHaveAttribute('aria-selected', 'true');
+  const copyInstall = page.getByRole('button', { name: 'Copy install command' });
+  await copyInstall.click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npm install @bloxwap/icons');
+  await page.getByRole('tab', { name: 'pnpm', exact: true }).click();
+  await expect(copyInstall).toHaveAttribute('data-state', 'idle');
+  await page.getByRole('button', { name: 'Copy example code' }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("import { Wallet } from '@bloxwap/icons/react/wallet'");
+});
+
+test('coarse pointers receive 48px targets', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, hasTouch: true, isMobile: true, reducedMotion: 'reduce', viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await page.goto('./');
+  for (const selector of [
+    '.hero-actions .hig-button',
+    '.package-install [role="tab"]',
+    '.install-command .copy-btn',
+    '.collection-filters button',
+    '.category-filters button',
+    '.format-tabs button',
+    '.color-controls button',
+    '.icon-source',
+    '.download-link',
+    '.footer-col a',
+  ]) {
+    const targets = await page.locator(selector).evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).minHeight)));
+    expect(targets.length, selector).toBeGreaterThan(0);
+    expect(Math.min(...targets), selector).toBeGreaterThanOrEqual(48);
+  }
+  await context.close();
+});
+
+test('320px layouts and 200% text reflow without horizontal page scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('./');
+  await page.evaluate(() => document.fonts.ready);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: 'test-results/mobile-320.png', fullPage: true });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: 'test-results/mobile-320-large-text.png', fullPage: true });
+  await page.goto('./docs/react/');
+  await expect(page.getByRole('heading', { name: 'React', exact: true })).toBeVisible();
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
