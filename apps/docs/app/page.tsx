@@ -26,8 +26,8 @@ export default function Home() {
       <section className="hero">
         <div className="hero-copy">
           <p className="eyebrow"><span className="status-dot" /> @BLOXWAP/ICONS · v{packageVersion}</p>
-          <h1>One library.<br />Every interface.</h1>
-          <p className="hero-description">The icons behind Bloxwap, from everyday actions to Pro’s chart controls and drawing tools. One curated collection for React, React Native, and SVG.</p>
+          <h1>One library.<br /><span>Every interface.</span></h1>
+          <p className="hero-description">Search the icons we use in Bloxwap, from wallet actions to chart tools. Copy an SVG or import a component for React or React Native.</p>
           <div className="hero-actions"><a href="#icons" className="hig-button">Explore the icons <ArrowDown size={16} /></a><Link href="/docs/getting-started" className="hig-button" data-intent="secondary">Start building <ArrowRight size={16} /></Link></div>
           <InstallCommand />
           <div className="hero-facts"><span><strong>{icons.length}</strong> icons</span><span><strong>24 × 24</strong> grid</span><span><strong>3</strong> ways to build</span></div>
