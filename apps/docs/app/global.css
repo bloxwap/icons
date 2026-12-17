@@ -1503,7 +1503,6 @@ button {
 .catalog-results {
   scroll-margin-top: 5rem;
 }
-
 /* Tactile active press feedback on custom controls. */
 :is(
   .seg button,

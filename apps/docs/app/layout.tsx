@@ -6,11 +6,11 @@ import { tokens } from '@bloxwap/hig-tokens';
 import { Provider } from '@/components/provider';
 import { basePath, siteUrl } from '@/lib/site';
 import './global.css';
-
 const siteTitle = 'Bloxwap Icons — One library. Every interface.';
 const siteDescription =
   'Explore the Bloxwap icon library. Consistent vector icons for React, React Native, and SVG, with a searchable catalog and ready-to-use examples.';
 const homeUrl = `${siteUrl}${basePath}/`;
+const image = { url: new URL(`${basePath}/og.png`, siteUrl).href, width: 1200, height: 630 };
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -43,12 +43,14 @@ export const metadata: Metadata = {
     type: 'website',
     locale: 'en_US',
     siteName: 'Bloxwap Icons',
+    images: [image],
   },
   twitter: {
     card: 'summary_large_image',
     site: '@bloxwap',
     title: siteTitle,
     description: siteDescription,
+    images: [image],
   },
 };
 

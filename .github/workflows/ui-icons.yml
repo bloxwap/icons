@@ -1,38 +1,25 @@
 name: UI icon library
-
 on:
   pull_request:
     paths: ['packages/icons/**', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.github/workflows/ui-icons.yml', '.github/workflows/publish_npm.yml', 'scripts/pack-ui-icons.mjs', 'scripts/release-ui-icons.mjs', 'tests/ui-icons-release.test.mjs']
   push:
     branches: [main]
     paths: ['packages/icons/**', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.github/workflows/ui-icons.yml', '.github/workflows/publish_npm.yml', 'scripts/pack-ui-icons.mjs', 'scripts/release-ui-icons.mjs', 'tests/ui-icons-release.test.mjs']
-
-permissions: {}
-
-concurrency:
-  group: ui-icons-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+permissions:
+  contents: read
 jobs:
   verify:
     # Keep fork PR code off the persistent organization runners.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 10
-    permissions:
-      contents: read
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Skip 580 MB / 20,456 unused assets/ files while keeping workspace manifests
-          # and vendor overrides intact for pnpm --frozen-lockfile.
-          sparse-checkout: |
-            packages/icons
-            scripts
-            tests
-            apps/docs
-            vendor
+          clean: false
+      - name: Selective clean (preserve node_modules)
+        run: git clean -ffdx -e node_modules -e '**/node_modules'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
@@ -40,22 +27,20 @@ jobs:
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.1.0
-      - name: Install @bloxwap/icons dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --filter @bloxwap/icons...
-      - name: Verify generated files are committed
-        run: node packages/icons/scripts/generate.mjs --check
-      - name: Build @bloxwap/icons
-        run: pnpm --filter @bloxwap/icons build
-      - name: Run typecheck, release, and package tests in parallel
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter @bloxwap/icons build
+      - name: Run release validation, typecheck, and unit tests in parallel
         run: |
-          set -uo pipefail
-          rc=0
-          pnpm --filter @bloxwap/icons typecheck & p1=$!
-          node --test tests/ui-icons-release.test.mjs & p2=$!
+          set -euo pipefail
+          node --test tests/ui-icons-release.test.mjs & p1=$!
+          pnpm --filter @bloxwap/icons check & p2=$!
           pnpm --filter @bloxwap/icons test & p3=$!
-          wait "$p1" || rc=1
-          wait "$p2" || rc=1
-          wait "$p3" || rc=1
+          rc=0
+          for pid in "$p1" "$p2" "$p3"; do wait "$pid" || rc=1; done
           exit "$rc"
-      - name: Verify package tarball
-        run: npm pack ./packages/icons --dry-run --ignore-scripts
+      - run: node scripts/pack-ui-icons.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bloxwap-icons
+          path: artifacts/*.tgz
+          compression-level: 0

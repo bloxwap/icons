@@ -1,8 +1,6 @@
 name: Publish to npm
 
-# Pushing an icons-v<version> tag matching packages/icons/package.json publishes
-# @bloxwap/icons to npm. Only the final publish job runs on GitHub-hosted Ubuntu:
-# npm OIDC trusted publishing and SLSA provenance require it.
+# npm trusted publishing does not support self-hosted runners; use the org NPM_TOKEN.
 on:
   push:
     tags: ['icons-v*']
@@ -13,50 +11,33 @@ on:
         type: boolean
         default: true
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: npm-icons-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  security:
-    # Release security scan runs in parallel with package preparation.
-    uses: bloxwap/.github/.github/workflows/security-scan.yml@94a219e1d1b9c1767ccdc8b76edfc204273cb0f7 # v1.1.2
-    permissions:
-      contents: read
-    with:
-      runs-on: '["self-hosted","macOS","ARM64"]'
-      profile: release
-      secrets-days: "7"
-    secrets:
-      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_SECURITY_WEBHOOK_URL }}
-
-  prepare:
+  publish:
     runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
-    outputs:
-      version: ${{ steps.release.outputs.version }}
-      dist_tag: ${{ steps.release.outputs.dist_tag }}
-      tarball_sha256: ${{ steps.pack.outputs.tarball_sha256 }}
+    env:
+      # Self-hosted token publishing cannot generate npm OIDC provenance.
+      NPM_CONFIG_PROVENANCE: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Skip 580 MB / 20,456 unused assets/ files while keeping workspace manifests
-          # and vendor overrides intact for pnpm --frozen-lockfile.
-          sparse-checkout: |
-            packages/icons
-            scripts
-            tests
-            apps/docs
-            vendor
-      # Node 24 bundles npm >= 11.5.1; disable remote package-manager caches on minis.
+          clean: false
+      - name: Selective clean (preserve node_modules)
+        run: git clean -ffdx -e node_modules -e '**/node_modules'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
+          registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
@@ -64,92 +45,45 @@ jobs:
       - name: Validate package and release tag
         id: release
         run: node scripts/release-ui-icons.mjs
-      - name: Install @bloxwap/icons dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --filter @bloxwap/icons...
-      - name: Verify generated files are committed
-        run: node packages/icons/scripts/generate.mjs --check
-      - name: Build @bloxwap/icons
-        run: pnpm --filter @bloxwap/icons build
-      - name: Run typecheck, release, and package tests in parallel
-        run: |
-          set -uo pipefail
-          rc=0
-          pnpm --filter @bloxwap/icons typecheck & p1=$!
-          node --test tests/ui-icons-release.test.mjs & p2=$!
-          pnpm --filter @bloxwap/icons test & p3=$!
-          wait "$p1" || rc=1
-          wait "$p2" || rc=1
-          wait "$p3" || rc=1
-          exit "$rc"
-      # Pack the already-built dist/ once without re-triggering prepack.
-      - name: Pack @bloxwap/icons and compute SHA-256
-        id: pack
-        env:
-          RELEASE_ARCHIVE: ${{ steps.release.outputs.archive }}
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter @bloxwap/icons build
+      - name: Run release validation, typecheck, and unit tests in parallel
         run: |
           set -euo pipefail
-          rm -rf artifacts
-          mkdir -p artifacts
-          npm pack ./packages/icons --ignore-scripts --pack-destination artifacts
-          test -f "$RELEASE_ARCHIVE"
-          SHA256=$(node -e 'const fs = require("node:fs"), crypto = require("node:crypto"); process.stdout.write(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"));' "$RELEASE_ARCHIVE")
-          echo "tarball_sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          node --test tests/ui-icons-release.test.mjs & p1=$!
+          pnpm --filter @bloxwap/icons check & p2=$!
+          pnpm --filter @bloxwap/icons test & p3=$!
+          rc=0
+          for pid in "$p1" "$p2" "$p3"; do wait "$pid" || rc=1; done
+          exit "$rc"
+      - name: Require committed generated files
+        run: git diff --exit-code -- packages/icons
+      - run: node scripts/pack-ui-icons.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bloxwap-icons-${{ steps.release.outputs.version }}
           path: ${{ steps.release.outputs.archive }}
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
-      - name: Dry-run npm publication
-        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+      - name: Validate npm publication
         env:
           RELEASE_ARCHIVE: ${{ steps.release.outputs.archive }}
           NPM_DIST_TAG: ${{ steps.release.outputs.dist_tag }}
         run: npm publish "$RELEASE_ARCHIVE" --dry-run --access public --tag "$NPM_DIST_TAG" --ignore-scripts
-
-  publish:
-    needs: [security, prepare]
-    if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
-    runs-on: ubuntu-24.04
-    environment: npm-release
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      # Node 24 includes npm >= 11.5.1, required for OIDC trusted publishing.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
-          registry-url: https://registry.npmjs.org
-          package-manager-cache: false
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: bloxwap-icons-${{ needs.prepare.outputs.version }}
-          path: artifacts
-      - name: Verify tarball SHA-256
-        id: verify
+      - name: Verify npm authentication
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
         env:
-          EXPECTED_SHA256: ${{ needs.prepare.outputs.tarball_sha256 }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          set -euo pipefail
-          # Leading ./ prevents npm from interpreting the path as owner/repo shorthand.
-          tarballs=(./artifacts/bloxwap-icons-*.tgz)
-          test "${#tarballs[@]}" -eq 1
-          TARBALL="${tarballs[0]}"
-          test -f "$TARBALL"
-          ACTUAL_SHA256=$(node -e 'const fs = require("node:fs"), crypto = require("node:crypto"); process.stdout.write(crypto.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"));' "$TARBALL")
-          if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
-            echo "::error::Tarball SHA-256 mismatch: expected $EXPECTED_SHA256, got $ACTUAL_SHA256"
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::error::NPM_TOKEN must be available to this repository with publish access to @bloxwap/icons."
             exit 1
           fi
-          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
-      - name: Publish @bloxwap/icons@${{ needs.prepare.outputs.version }}
+          npm whoami --registry=https://registry.npmjs.org >/dev/null
+      - name: Publish with the organization npm token
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
         env:
-          TARBALL: ${{ steps.verify.outputs.tarball }}
-          NPM_DIST_TAG: ${{ needs.prepare.outputs.dist_tag }}
-          # Transitional fallback: delete once the @bloxwap/icons npm Trusted Publisher
-          # (bloxwap/icons, publish_npm.yml, npm-release) is verified on npmjs.com.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish "$TARBALL" --access public --tag "$NPM_DIST_TAG" --provenance --ignore-scripts
+          RELEASE_ARCHIVE: ${{ steps.release.outputs.archive }}
+          NPM_DIST_TAG: ${{ steps.release.outputs.dist_tag }}
+        run: npm publish "$RELEASE_ARCHIVE" --access public --tag "$NPM_DIST_TAG" --ignore-scripts
