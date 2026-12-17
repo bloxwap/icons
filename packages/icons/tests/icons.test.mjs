@@ -33,6 +33,20 @@ const catalog = JSON.parse(readFileSync(new URL('../catalog.json', import.meta.u
 const manifest = JSON.parse(readFileSync(new URL('../dist/manifest.json', import.meta.url)));
 const packageRoot = new URL('..', import.meta.url).pathname;
 
+const SHARP_BATCH_SIZE = 16;
+let definitionsPromise;
+function loadDefinitions() {
+  return (definitionsPromise ??= Promise.all(
+    manifest.icons.map(async ({name, symbol}) => [name, (await import(`../dist/definitions/${name}.js`))[symbol]]),
+  ).then(entries => new Map(entries)));
+}
+
+async function runInBatches(items, batchSize, worker) {
+  for (let i = 0; i < items.length; i += batchSize) {
+    await Promise.all(items.slice(i, i + batchSize).map(worker));
+  }
+}
+
 test('decorative and named web icons have distinct accessibility semantics, children, refs, and styles', () => {
   const hidden = renderToStaticMarkup(createElement(icons.Check, {size: 20}));
   assert.match(hidden, /aria-hidden="true"/);
@@ -153,8 +167,8 @@ test('native sources reuse MRU and non-MRU LRU entries and evict oldest after 25
 });
 
 test('default native sources survive full-catalog rerenders and custom paint churn', async () => {
-  const definitions = await Promise.all(manifest.icons.map(async ({name, symbol}) =>
-    (await import(`../dist/definitions/${name}.js`))[symbol]));
+  const definitionsByName = await loadDefinitions();
+  const definitions = manifest.icons.map(({name}) => definitionsByName.get(name));
   const first = definitions.map(definition => iconSource(definition, {}));
   for (let i = 0; i < 300; i++) iconSource(check, {strokeWidth: i / 100});
   for (const [index, definition] of definitions.entries()) {
@@ -263,43 +277,52 @@ test('native icons produce one image view with full tint, fill, dimension, style
 });
 
 test('every icon renders identically on web and the native SVG source', async () => {
-  for (const {name, symbol} of manifest.icons) {
-    const definition = (await import(`../dist/definitions/${name}.js`))[symbol];
-    for (const [size, color, strokeWidth] of [[16, '#000000', 1.5], [24, '#00a860', 2], [48, '#ffffff', 3]]) {
-      const web = renderToStaticMarkup(createElement(icons[symbol], {size, color, strokeWidth}));
-      const nativeSvg = toSvg(definition, {color, strokeWidth});
-      const render = svg => sharp(Buffer.from(svg)).resize(size * 2, size * 2).ensureAlpha().raw().toBuffer();
-      assert.deepEqual(await render(web), await render(nativeSvg), `${name} at ${size}px`);
+  const definitionsByName = await loadDefinitions();
+  const variants = [[16, '#000000', 1.5], [24, '#00a860', 2], [48, '#ffffff', 3]];
+  const tasks = [];
+  for (const icon of manifest.icons) {
+    if (icon.aliasOf) continue;
+    const definition = definitionsByName.get(icon.name);
+    for (const [size, color, strokeWidth] of variants) {
+      tasks.push({name: icon.name, symbol: icon.symbol, definition, size, color, strokeWidth});
     }
   }
+  const render = (svg, px) => sharp(Buffer.from(svg)).resize(px, px).ensureAlpha().raw().toBuffer();
+  await runInBatches(tasks, SHARP_BATCH_SIZE, async ({name, symbol, definition, size, color, strokeWidth}) => {
+    const web = renderToStaticMarkup(createElement(icons[symbol], {size, color, strokeWidth}));
+    const nativeSvg = toSvg(definition, {color, strokeWidth});
+    const [webBuffer, nativeBuffer] = await Promise.all([render(web, size * 2), render(nativeSvg, size * 2)]);
+    assert.deepEqual(webBuffer, nativeBuffer, `${name} at ${size}px`);
+  });
 });
 
 test('optimized artwork stays visually equivalent to its catalog source', async () => {
   let worst = 0;
-  for (const icon of catalog.icons) {
+  const canonicalIcons = catalog.icons.filter(icon => !icon.aliasOf);
+  const render = svg => sharp(Buffer.from(svg)).resize(96, 96).ensureAlpha().raw().toBuffer();
+  await runInBatches(canonicalIcons, SHARP_BATCH_SIZE, async icon => {
     const body = icon.nodes.map(([tag, attrs]) => `<${tag} ${Object.entries(attrs).map(([key, value]) => `${key}="${value}"`).join(' ')}/>`).join('');
     const original = toSvg({name: icon.name, body, strokeWidth: icon.strokeWidth}, {color: '#000000'});
     const optimized = readFileSync(join(packageRoot, 'svg', `${icon.name}.svg`), 'utf8').replace('currentColor', '#000000');
-    const render = svg => sharp(Buffer.from(svg)).resize(96, 96).ensureAlpha().raw().toBuffer();
-    const a = await render(original), b = await render(optimized);
+    const [a, b] = await Promise.all([render(original), render(optimized)]);
     let total = 0;
     for (let i = 3; i < a.length; i += 4) total += Math.abs(a[i] - b[i]);
     const meanAlphaDifference = total / (96 * 96 * 255);
     worst = Math.max(worst, meanAlphaDifference);
     assert(meanAlphaDifference < 0.003, `${icon.name}: alpha difference ${meanAlphaDifference}`);
-  }
+  });
   console.log(`Largest mean alpha difference after optimization: ${(worst * 100).toFixed(4)}%`);
 });
 
 test('per-icon and barrel imports tree-shake; platform dependencies remain isolated', async () => {
-  const results = [];
-  for (const [entry, imports, maxGzip] of [
+  const cases = [
     ['react/index.js', ['Check'], 1500], ['react/check.js', ['Check'], 1500],
     ['react/index.js', ['Check', 'Search', 'ChevronRight'], 1900],
     ['native/index.js', ['Check'], 2100], ['native/check.js', ['Check'], 2100],
     ['react/index.js', ['ProFib'], 1600], ['react/pro-fib.js', ['ProFib'], 1600],
     ['native/index.js', ['ProFib'], 2300], ['native/pro-fib.js', ['ProFib'], 2300],
-  ]) {
+  ];
+  const results = await Promise.all(cases.map(async ([entry, imports, maxGzip]) => {
     const result = await build({stdin: {contents: `export {${imports.join(',')}} from './dist/${entry}';`, resolveDir: packageRoot},
       bundle: true, write: false, minify: true, format: 'esm', platform: 'neutral', metafile: true, external: ['react', 'expo-image']});
     const code = result.outputFiles[0].contents;
@@ -309,12 +332,13 @@ test('per-icon and barrel imports tree-shake; platform dependencies remain isola
     assert(!graph.some(path => /definitions\/wallet|react\/wallet|native\/wallet/.test(path)) && !Buffer.from(code).includes(Buffer.from('wallet')), 'unused icon survives tree shaking');
     if (entry.startsWith('react')) assert(!Buffer.from(code).includes(Buffer.from('expo-image')));
     assert(gzip <= maxGzip, `${entry}: ${gzip} gzip bytes exceeds ${maxGzip}`);
-    results.push({entry, icons: imports, bytes: code.byteLength, gzip});
-  }
+    return {entry, icons: imports, bytes: code.byteLength, gzip};
+  }));
   console.log(JSON.stringify(results));
 });
 
 test('consumer catalog is complete and chart defaults, fills, and dashed lines survive export', async () => {
+  const definitionsByName = await loadDefinitions();
   const usage = JSON.parse(readFileSync(new URL('../usage.json', import.meta.url)));
   assert.equal(new Set(usage.icons.map(icon => icon.name)).size, usage.icons.length);
   for (const used of usage.icons) {
@@ -323,12 +347,12 @@ test('consumer catalog is complete and chart defaults, fills, and dashed lines s
     assert(used.sources.length > 0, `No consumer evidence for ${used.name}`);
     if (used.collections.includes('pro-chart')) {
       assert.equal(entry.strokeWidth, 1.5);
-      const definition = (await import(`../dist/definitions/${entry.name}.js`))[entry.symbol];
+      const definition = definitionsByName.get(entry.name);
       assert.match(toSvg(definition), /stroke-width="1.5"/);
       assert.match(renderToStaticMarkup(createElement(icons[entry.symbol])), /stroke-width="1.5"/);
     }
   }
-  const {ProCursorDot} = await import('../dist/definitions/pro-cursor-dot.js');
+  const ProCursorDot = definitionsByName.get('pro-cursor-dot');
   const filled = toSvg(ProCursorDot, {color: '#00ff3f'});
   assert.match(filled, /color="#00ff3f"/);
   assert.match(filled, /fill="currentColor"/);

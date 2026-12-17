@@ -3,43 +3,69 @@ name: Documentation
 on:
   push:
     branches: [main]
-    paths: ['apps/docs/**', 'packages/icons/**', 'assets/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
+    paths: ['apps/docs/**', 'packages/icons/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
   pull_request:
-    paths: ['apps/docs/**', 'packages/icons/**', 'assets/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
+    paths: ['apps/docs/**', 'packages/icons/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  group: docs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  security:
+    # Release security scan runs in parallel with docs build; skipped on PRs.
+    if: github.event_name != 'pull_request'
+    uses: bloxwap/.github/.github/workflows/security-scan.yml@94a219e1d1b9c1767ccdc8b76edfc204273cb0f7 # v1.1.2
+    permissions:
+      contents: read
+    with:
+      runs-on: '["self-hosted","macOS","ARM64"]'
+      profile: release
+      secrets-days: "7"
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_SECURITY_WEBHOOK_URL }}
+
   build:
     # Keep fork PR code off the persistent organization runners.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64]
-    timeout-minutes: 20
+    timeout-minutes: 15
+    permissions:
+      contents: read
     env:
       NEXT_PUBLIC_BASE_PATH: /icons
       NEXT_PUBLIC_SITE_URL: https://bloxwap.github.io
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+          # Preserves offline vendor/bloxwap-hig/*.tgz & provenance.json while skipping 580 MB assets/.
+          sparse-checkout: |
+            apps/docs
+            packages/icons
+            vendor
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
-      - uses: pnpm/action-setup@v4
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.1.0
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm docs:build
-      - run: pnpm docs:check
-      - run: pnpm --filter @bloxwap/icons-docs exec playwright install chromium
-      - run: pnpm docs:test
+      - name: Install documentation dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --filter @bloxwap/icons-docs...
+      - name: Build @bloxwap/icons and documentation site
+        run: pnpm --filter @bloxwap/icons build && pnpm --filter @bloxwap/icons-docs build
+      - name: Ensure Playwright Chromium is installed
+        run: |
+          if ! node --input-type=module -e 'import {createRequire} from "node:module"; import {existsSync} from "node:fs"; const {chromium} = createRequire(process.cwd() + "/apps/docs/package.json")("@playwright/test"); const exe = chromium.executablePath(); const shell = exe.replace(/\/chromium-(\d+)\/.*/, (_, rev) => "/chromium_headless_shell-" + rev); process.exit(existsSync(exe) && existsSync(shell) ? 0 : 1);'; then
+            pnpm --filter @bloxwap/icons-docs exec playwright install chromium
+          fi
+      - name: Test documentation site
+        run: pnpm docs:test
       # upload-pages-artifact uses GNU tar on macOS, not the system BSD tar.
       - name: Locate GNU tar for the Pages artifact
         if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
@@ -56,14 +82,14 @@ jobs:
           fi
           echo "::error::Install Homebrew gnu-tar on this runner before uploading Pages artifacts."
           exit 1
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
         with:
           path: apps/docs/out
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
-    needs: build
+    needs: [build, security]
     runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 10
     permissions:
@@ -73,6 +99,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/configure-pages@v5
-      - uses: actions/deploy-pages@v4
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: deployment

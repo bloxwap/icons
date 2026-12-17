@@ -13,12 +13,13 @@ export function generate(rootDir, {check = false} = {}) {
   const manifest = [];
   const seen = new Set();
   const iconByName = new Map(catalog.icons.map(icon => [icon.name, icon]));
-  const optimizedByName = new Map();
+  const optimizedByKey = new Map();
   const getOptimized = icon => {
-    let cached = optimizedByName.get(icon.name);
+    const key = `${icon.strokeWidth ?? 2}:${JSON.stringify(icon.nodes)}`;
+    let cached = optimizedByKey.get(key);
     if (!cached) {
       cached = optimizeIcon(icon);
-      optimizedByName.set(icon.name, cached);
+      optimizedByKey.set(key, cached);
     }
     return cached;
   };
@@ -26,18 +27,19 @@ export function generate(rootDir, {check = false} = {}) {
     if (!/^[a-z][a-z0-9-]*$/.test(icon.name) || !/^[A-Z][A-Za-z0-9]*$/.test(icon.symbol) || seen.has(icon.name)) throw new Error(`Invalid or repeated icon ${icon.name}`);
     seen.add(icon.name);
     const {nodes, body: optimizedBody, svg: optimized} = getOptimized(icon);
-    const geometry = nodes.map(([tag, attrs], index) => {
-      const props = Object.fromEntries(Object.entries(attrs).map(([k, v]) => [reactAttribute(k), v]));
-      props.vectorEffect = 'var(--bloxwap-icon-vector-effect, none)';
-      return `/* @__PURE__ */ el(${JSON.stringify(tag)}, ${JSON.stringify({...props, key: index})})`;
-    }).join(',\n  ');
     outputs.set(`src/definitions/${icon.name}.ts`, `${header}import type {IconDefinition} from '../core/index.js';\nexport const ${icon.symbol} = ${JSON.stringify({name: icon.name, body: optimizedBody, ...(icon.strokeWidth ? {strokeWidth: icon.strokeWidth} : {})})} as const satisfies IconDefinition;\n`);
-    outputs.set(`src/react/${icon.name}.ts`, `${header}import {createIcon, el, type IconComponent} from './create-icon.js';\nexport const ${icon.symbol}: IconComponent = /* @__PURE__ */ createIcon(${JSON.stringify(icon.name)}, [\n  ${geometry}\n]${icon.strokeWidth ? `, ${icon.strokeWidth}` : ''});\n`);
-    outputs.set(`src/native/${icon.name}.ts`, `${header}import {${icon.symbol} as definition} from '../definitions/${icon.name}.js';\nimport {createIcon, type IconComponent} from './create-icon.js';\nexport const ${icon.symbol}: IconComponent = /* @__PURE__ */ createIcon(definition);\n`);
     if (icon.aliasOf) {
       const canonical = iconByName.get(icon.aliasOf);
       if (!canonical || getOptimized(canonical).body !== optimizedBody || (canonical.strokeWidth ?? 2) !== (icon.strokeWidth ?? 2)) throw new Error(`Invalid geometry alias: ${icon.name}`);
       for (const platform of ['react', 'native']) outputs.set(`src/${platform}/${icon.name}.ts`, `${header}export {${canonical.symbol} as ${icon.symbol}} from './${canonical.name}.js';\n`);
+    } else {
+      const geometry = nodes.map(([tag, attrs], index) => {
+        const props = Object.fromEntries(Object.entries(attrs).map(([k, v]) => [reactAttribute(k), v]));
+        props.vectorEffect = 'var(--bloxwap-icon-vector-effect, none)';
+        return `/* @__PURE__ */ el(${JSON.stringify(tag)}, ${JSON.stringify({...props, key: index})})`;
+      }).join(',\n  ');
+      outputs.set(`src/react/${icon.name}.ts`, `${header}import {createIcon, el, type IconComponent} from './create-icon.js';\nexport const ${icon.symbol}: IconComponent = /* @__PURE__ */ createIcon(${JSON.stringify(icon.name)}, [\n  ${geometry}\n]${icon.strokeWidth ? `, ${icon.strokeWidth}` : ''});\n`);
+      outputs.set(`src/native/${icon.name}.ts`, `${header}import {${icon.symbol} as definition} from '../definitions/${icon.name}.js';\nimport {createIcon, type IconComponent} from './create-icon.js';\nexport const ${icon.symbol}: IconComponent = /* @__PURE__ */ createIcon(definition);\n`);
     }
     outputs.set(`svg/${icon.name}.svg`, optimized + '\n');
     manifest.push({name: icon.name, symbol: icon.symbol, source: icon.source, strokeWidth: icon.strokeWidth ?? 2, ...(icon.aliasOf ? {aliasOf: icon.aliasOf} : {}),
@@ -83,7 +85,8 @@ export function generate(rootDir, {check = false} = {}) {
 
 export function runCli(args = process.argv.slice(2), rootDir = fileURLToPath(new URL('..', import.meta.url))) {
   const check = args.includes('--check');
-  const {stale, count} = generate(rootDir, {check});
+  const dir = args.find(arg => !arg.startsWith('-')) ?? rootDir;
+  const {stale, count} = generate(dir, {check});
   if (stale) return 1;
   console.log(`${check ? 'Verified' : 'Generated'} ${count} icons for web, native, and SVG.`);
   return 0;

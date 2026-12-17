@@ -1,6 +1,7 @@
 'use client';
 
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { tokens } from '@bloxwap/hig-tokens';
 import { toSvg } from '@bloxwap/icons';
 import type { CatalogIcon, Collection, SourceRepository } from '@/lib/catalog';
 import { CopyButton } from './copy-button';
@@ -10,10 +11,10 @@ export { IconArt };
 
 const categories = ['All icons', 'Interface', 'Navigation', 'Finance', 'Security', 'Communication', 'Chart tools'];
 const colors = [
-  { label: 'White', value: '#fafafa' },
-  { label: 'Green', value: '#00ff3f' },
-  { label: 'Blue', value: '#35b5ff' },
-  { label: 'Gold', value: '#f5b300' },
+  { label: 'White', value: tokens.colors.text.srgb },
+  { label: 'Green', value: tokens.colors.action.srgb },
+  { label: 'Blue', value: tokens.colors.info.srgb },
+  { label: 'Gold', value: tokens.colors.warning.srgb },
 ];
 const collections = [
   ['all', 'All collections'],
@@ -21,6 +22,7 @@ const collections = [
   ['pro-chart', 'Pro chart'],
 ] as const;
 const formats = ['React', 'React Native', 'SVG'] as const;
+const PAGE_SIZE = 60;
 type Format = (typeof formats)[number];
 
 const IconTile = memo(function IconTile({
@@ -40,7 +42,8 @@ const IconTile = memo(function IconTile({
     <button
       type="button"
       className="icon-tile"
-      aria-label={`Select ${icon.symbol}`}
+      data-icon-name={icon.name}
+      aria-label={`Select ${icon.name}`}
       aria-pressed={selected}
       onClick={() => onSelect(icon.name)}
     >
@@ -59,15 +62,17 @@ export function IconBrowser({
 }) {
   const inspector = useRef<HTMLElement>(null);
   const results = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const pendingFocusName = useRef<string | null>(null);
   const [query, setQuery] = useState('');
   const [collection, setCollection] = useState<Collection | 'all'>('all');
   const [category, setCategory] = useState('All icons');
   const [selectedName, setSelectedName] = useState('wallet');
   const [size, setSize] = useState(24);
   const [stroke, setStroke] = useState<number | null>(null);
-  const [color, setColor] = useState(colors[0].value);
+  const [color, setColor] = useState<string>(colors[0].value);
   const [format, setFormat] = useState<Format>('React');
-  const [limit, setLimit] = useState(60);
+  const [limit, setLimit] = useState(PAGE_SIZE);
 
   const { iconsByName, searchableIcons, collectionCounts } = useMemo(() => {
     const byName = new Map<string, CatalogIcon>();
@@ -116,11 +121,19 @@ export function IconBrowser({
 
   const sourceUrl = `${repoBaseUrls[selected.sourceRepo]}/${selected.sourcePath}`;
 
+  useEffect(() => {
+    const name = pendingFocusName.current;
+    if (!name) return;
+    pendingFocusName.current = null;
+    results.current?.querySelector<HTMLButtonElement>(`[data-icon-name="${name}"]`)?.focus();
+  }, [limit]);
+
   const handleSelect = useCallback((name: string) => {
     setSelectedName(name);
     setStroke(null);
     if (window.matchMedia('(max-width: 800px)').matches) {
       inspector.current?.scrollIntoView({ block: 'start' });
+      inspector.current?.focus({ preventScroll: true });
     }
   }, []);
 
@@ -128,12 +141,13 @@ export function IconBrowser({
     setQuery('');
     setCollection('all');
     setCategory('All icons');
-    setLimit(60);
+    setLimit(PAGE_SIZE);
+    searchInput.current?.focus({ preventScroll: true });
   }
 
   return (
     <div className="icon-browser">
-      <div className="collection-filters" aria-label="Icon collection">
+      <div className="collection-filters" role="group" aria-label="Icon collection">
         {collections.map(([value, label]) => (
           <button
             type="button"
@@ -142,7 +156,7 @@ export function IconBrowser({
             onClick={() => {
               setCollection(value);
               setCategory('All icons');
-              setLimit(60);
+              setLimit(PAGE_SIZE);
               setStroke(null);
               if (value !== 'all') setSelectedName(value === 'pro-chart' ? 'pro-chart-candlestick' : 'wallet');
             }}
@@ -159,13 +173,14 @@ export function IconBrowser({
             <path d="m16 16 4 4" />
           </svg>
           <input
+            ref={searchInput}
             type="search"
             aria-label="Search icons"
             placeholder={`Search ${icons.length} icons…`}
             value={query}
             onChange={event => {
               setQuery(event.target.value);
-              setLimit(60);
+              setLimit(PAGE_SIZE);
             }}
           />
         </label>
@@ -173,7 +188,7 @@ export function IconBrowser({
           {filtered.length} {filtered.length === 1 ? 'icon' : 'icons'}
         </span>
       </div>
-      <div className="category-filters" aria-label="Filter icons by category">
+      <div className="category-filters" role="group" aria-label="Filter icons by category">
         {categories.map(item => (
           <button
             type="button"
@@ -181,7 +196,7 @@ export function IconBrowser({
             aria-pressed={category === item}
             onClick={() => {
               setCategory(item);
-              setLimit(60);
+              setLimit(PAGE_SIZE);
             }}
           >
             {item}
@@ -216,13 +231,16 @@ export function IconBrowser({
               type="button"
               className="hig-button show-more"
               data-intent="secondary"
-              onClick={() => setLimit(limit + 60)}
+              onClick={() => {
+                pendingFocusName.current = filtered[limit]?.name ?? null;
+                setLimit(current => current + PAGE_SIZE);
+              }}
             >
               Show more icons ({filtered.length - limit})
             </button>
           )}
         </div>
-        <aside className="icon-inspector" aria-label="Icon details" ref={inspector}>
+        <aside className="icon-inspector" aria-label="Icon details" ref={inspector} tabIndex={-1}>
           <div className="inspector-heading">
             <h3 aria-live="polite">{selected.symbol}</h3>
             <span>24 × 24</span>
@@ -261,7 +279,7 @@ export function IconBrowser({
           </div>
           <div className="color-controls">
             <span>Color</span>
-            <div>
+            <div role="group" aria-label="Icon color">
               {colors.map(item => (
                 <button
                   type="button"
@@ -274,7 +292,7 @@ export function IconBrowser({
               ))}
             </div>
           </div>
-          <div className="format-tabs" aria-label="Code format">
+          <div className="format-tabs" role="group" aria-label="Code format">
             {formats.map(item => (
               <button type="button" key={item} aria-pressed={format === item} onClick={() => setFormat(item)}>
                 {item}
@@ -293,7 +311,12 @@ export function IconBrowser({
           <button
             type="button"
             className="back-to-icons"
-            onClick={() => results.current?.scrollIntoView({ block: 'start' })}
+            onClick={() => {
+              results.current?.scrollIntoView({ block: 'start' });
+              results.current
+                ?.querySelector<HTMLButtonElement>(`[data-icon-name="${selected.name}"]`)
+                ?.focus({ preventScroll: true });
+            }}
           >
             ↑ Back to icons
           </button>
