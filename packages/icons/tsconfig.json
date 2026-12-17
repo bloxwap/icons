@@ -7,6 +7,8 @@
     "strict": true,
     "skipLibCheck": true,
     "declaration": true,
+    "incremental": true,
+    "tsBuildInfoFile": "tsconfig.tsbuildinfo",
     "outDir": "dist",
     "rootDir": "src",
     "verbatimModuleSyntax": true

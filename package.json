@@ -7,16 +7,18 @@
   "scripts": {
     "dev": "turbo dev",
     "build": "tsc",
-    "build:packages": "turbo build",
+    "build:packages": "pnpm --filter @bloxwap/icons build",
     "start": "node dist/app.js",
+    "typecheck": "tsc --noEmit & p1=$!; pnpm --filter @bloxwap/icons typecheck & p2=$!; s=0; wait $p1 || s=$?; wait $p2 || s=$?; exit $s",
+    "test": "pnpm --filter @bloxwap/icons test & p1=$!; (([ -f dist/app.js ] || tsc) && node --test tests/*.test.cjs tests/*.test.mjs) & p2=$!; s=0; wait $p1 || s=$?; wait $p2 || s=$?; exit $s",
+    "check": "(pnpm run build & p1=$!; pnpm run build:packages & p2=$!; s=0; wait $p1 || s=$?; wait $p2 || s=$?; exit $s) && (pnpm run typecheck & p1=$!; pnpm run test & p2=$!; s=0; wait $p1 || s=$?; wait $p2 || s=$?; exit $s)",
     "docs:dev": "turbo dev --filter=@bloxwap/icons-docs",
     "docs:build": "turbo build --filter=@bloxwap/icons-docs",
     "docs:check": "turbo check --filter=@bloxwap/icons-docs",
     "docs:preview": "pnpm --filter @bloxwap/icons-docs preview",
     "docs:test": "pnpm --filter @bloxwap/icons-docs test",
-    "docs:test:dev": "pnpm --filter @bloxwap/icons-docs test:dev",
     "bench": "pnpm --filter @bloxwap/icons bench",
-    "coverage": "pnpm --filter @bloxwap/icons coverage && pnpm run build && node --experimental-test-coverage --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 --test tests/*.test.cjs tests/*.test.mjs"
+    "coverage": "(pnpm run build & p1=$!; pnpm run build:packages & p2=$!; s=0; wait $p1 || s=$?; wait $p2 || s=$?; exit $s) && (pnpm --filter @bloxwap/icons coverage & p1=$!; node --experimental-test-coverage --test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=100 --test tests/*.test.cjs tests/*.test.mjs & p2=$!; s=0; wait $p1 || s=$?; wait $p2 || s=$?; exit $s)"
   },
   "keywords": [],
   "author": "strobie",

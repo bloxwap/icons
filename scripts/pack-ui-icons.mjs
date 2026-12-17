@@ -1,6 +1,7 @@
-import {mkdirSync, readFileSync} from 'node:fs';
+import {existsSync, mkdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {resolve} from 'node:path';
-mkdirSync('artifacts',{recursive:true});
-const {version} = JSON.parse(readFileSync('packages/icons/package.json', 'utf8'));
-execFileSync('pnpm',['--filter','@bloxwap/icons','pack','--out',resolve(`artifacts/bloxwap-icons-${version}.tgz`)],{stdio:'inherit'});
+import {dirname, join, resolve} from 'node:path';
+mkdirSync('artifacts', {recursive: true});
+const bundledNpm = join(dirname(process.execPath), process.platform === 'win32' ? 'npm.cmd' : 'npm');
+const npmBin = existsSync(bundledNpm) ? bundledNpm : 'npm';
+execFileSync(npmBin, ['pack', './packages/icons', '--ignore-scripts', '--pack-destination', resolve('artifacts')], {stdio: 'inherit'});

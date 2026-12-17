@@ -9,8 +9,7 @@
     "build": "pnpm prepare:assets && fumadocs-mdx && next build && node scripts/check-export.mjs",
     "check": "fumadocs-mdx && next typegen && tsc --noEmit",
     "preview": "node scripts/preview.mjs",
-    "test": "playwright test",
-    "test:dev": "playwright test --config playwright.dev.config.ts"
+    "test": "playwright test"
   },
   "dependencies": {
     "@bloxwap/font": "0.1.2",

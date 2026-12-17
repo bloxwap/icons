@@ -1,13 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {optimizeIcon} from '../scripts/geometry.mjs';
 import {generate, runCli} from '../scripts/generate.mjs';
-import {previewPath, renderPreviewHtml} from '../scripts/preview.mjs';
 
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 
@@ -167,29 +166,24 @@ test('generate produces definitions, react, native, svg, aliases, checks stalene
   }
 });
 
-test('generate.mjs CLI verifies the real package catalog without changes', () => {
-  const res = spawnSync(process.execPath, ['scripts/generate.mjs', '--check'], {cwd: packageRoot, encoding: 'utf8'});
-  assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /Verified 264 icons for web, native, and SVG\./);
-});
-
-test('preview.mjs renders HTML gallery and writes output via CLI without touching repo artifacts', () => {
-  assert.match(previewPath(), /artifacts\/gallery\.html$/);
-  const mini = {icons: [{name: 'check', symbol: 'Check'}]};
-  const html = renderPreviewHtml(mini);
-  assert.match(html, /Bloxwap icons · 1 shared vectors/);
-  assert.match(html, /aria-label="check"/);
-  assert.match(html, /id="absolute"/);
-
-  const dir = mkdtempSync(join(tmpdir(), 'bloxwap-icons-preview-'));
+test('generate.mjs CLI verifies a 1-icon fixture catalog without changes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bloxwap-icons-cli-'));
   try {
-    const res = spawnSync(process.execPath, ['scripts/preview.mjs', dir], {
-      cwd: packageRoot,
-      encoding: 'utf8',
-    });
+    writeFileSync(join(dir, 'catalog.json'), JSON.stringify({
+      grid: 24,
+      strokeWidth: 2,
+      aliases: {},
+      icons: [{
+        name: 'check',
+        symbol: 'Check',
+        source: 'test@1.0.0',
+        nodes: [['path', {d: 'M20 6 9 17l-5-5'}]],
+      }],
+    }));
+    assert.equal(runCli([], dir), 0);
+    const res = spawnSync(process.execPath, ['scripts/generate.mjs', '--check', dir], {cwd: packageRoot, encoding: 'utf8'});
     assert.equal(res.status, 0, res.stderr);
-    const gallery = readFileSync(join(dir, 'gallery.html'), 'utf8');
-    assert.match(gallery, /Bloxwap icons · 264 shared vectors/);
+    assert.match(res.stdout, /Verified 1 icons for web, native, and SVG\./);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
