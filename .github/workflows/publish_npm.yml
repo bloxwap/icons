@@ -28,35 +28,43 @@ jobs:
       # Self-hosted token publishing cannot generate npm OIDC provenance.
       NPM_CONFIG_PROVENANCE: 'false'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+          clean: false
+      - name: Selective clean (preserve node_modules)
+        run: git clean -ffdx -e node_modules -e '**/node_modules'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.1.0
-      - name: Use the tested npm CLI
-        run: npm install --global npm@11.19.1
       - name: Validate package and release tag
         id: release
         run: node scripts/release-ui-icons.mjs
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: node --test tests/ui-icons-release.test.mjs
-      - run: pnpm --filter @bloxwap/icons check
       - run: pnpm --filter @bloxwap/icons build
-      - run: pnpm --filter @bloxwap/icons test
+      - name: Run release validation, typecheck, and unit tests in parallel
+        run: |
+          set -euo pipefail
+          node --test tests/ui-icons-release.test.mjs & p1=$!
+          pnpm --filter @bloxwap/icons check & p2=$!
+          pnpm --filter @bloxwap/icons test & p3=$!
+          rc=0
+          for pid in "$p1" "$p2" "$p3"; do wait "$pid" || rc=1; done
+          exit "$rc"
       - name: Require committed generated files
         run: git diff --exit-code -- packages/icons
       - run: node scripts/pack-ui-icons.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bloxwap-icons-${{ steps.release.outputs.version }}
           path: ${{ steps.release.outputs.archive }}
           if-no-files-found: error
+          compression-level: 0
       - name: Validate npm publication
         env:
           RELEASE_ARCHIVE: ${{ steps.release.outputs.archive }}
