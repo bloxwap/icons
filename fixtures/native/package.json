@@ -7,10 +7,17 @@
     "export": "expo export --platform ios --platform android"
   },
   "dependencies": {
-    "@bloxwap/icons": "file:../../artifacts/bloxwap-icons-0.1.0.tgz",
-    "expo": "~58.0.25",
-    "expo-image": "~58.0.18",
-    "react": "19.3.0",
+    "@bloxwap/icons": "file:../../artifacts/bloxwap-icons-0.1.3.tgz",
+    "expo": "~58.1.4",
+    "expo-image": "~58.0.19",
+    "react": "19.3.1",
     "react-native": "0.88.1"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "minimatch": "11.0.19",
+    "node-forge": "1.4.5",
+    "plist": "5.2.2",
+    "terser": "5.51.4"
   }
 }

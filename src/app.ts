@@ -1,5 +1,6 @@
 import fs from "fs";
 import express, { Request, Response, NextFunction } from "express";
+import { rateLimit } from "express-rate-limit";
 import * as Sentry from "@sentry/node";
 import { config } from "dotenv";
 config();
@@ -11,24 +12,32 @@ import tokensHandler, { geckoTokensHandler } from "./routes/icons/tokens";
 import fetchAndStoreTokensHandler from "./routes/icons/fetch-and-store-tokens";
 import { handleEquityCountryFlagResize, handleEquityImageResize, handleImageResize } from "./utils/image-resize";
 import { MAX_AGE_1_YEAR, MAX_AGE_4_HOURS } from "./utils/cache-control-helper";
+import { sanitizeLogValue } from "./utils/admin-auth";
 
 const app = express();
 app.disable("x-powered-by");
+
+const adminRateLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 Sentry.init({ dsn: process.env.SENTRY_DSN });
 
 app.use(Sentry.Handlers.requestHandler());
 
 const logger = (req: Request, res: Response, next: NextFunction) => {
-  const ip = req.headers["cf-connecting-ip"] || req.headers["x-forwarded-for"] || req.socket.remoteAddress;
-  const method = req.method;
-  const url = req.url;
+  const ip = sanitizeLogValue(req.socket.remoteAddress ?? "unknown");
+  const method = sanitizeLogValue(req.method);
+  const url = sanitizeLogValue(req.url);
   const start = Date.now();
 
   res.on("finish", () => {
     const duration = Date.now() - start;
     const status = res.statusCode;
-    console.log(`[${method}][${status}][${ip}][${duration}ms] ${url}`);
+    console.log("[%s][%d][%s][%dms] %s", method, status, ip, duration, url);
   });
 
   next();
@@ -49,7 +58,7 @@ app.use(
 
 app.get("/", rootHandler);
 // app.get("/token-list", tokenListHandler); // TODO: fix or remove, it's not used anywhere beyond icons server
-app.post("/purge", purgeHandler);
+app.post("/purge", adminRateLimiter, purgeHandler);
 app.get("/icons/tokens/gecko/:geckoId", geckoTokensHandler);
 app.get("/icons/tokens/:chainId/:tokenAddress", tokensHandler);
 let notFoundBuffer: Buffer | null = null;
@@ -73,7 +82,7 @@ app.get("/icons/equities/:country/flag", handleEquityCountryFlagResize);
 app.get("/icons/equities/:country/:ticker", handleEquityImageResize);
 app.get("/icons/:category/:name", handleImageResize);
 
-app.post("/fetch-and-store-tokens", fetchAndStoreTokensHandler);
+app.post("/fetch-and-store-tokens", adminRateLimiter, fetchAndStoreTokensHandler);
 
 app.all("*", (_: Request, res: Response) => {
   res
@@ -89,6 +98,10 @@ app.use(Sentry.Handlers.errorHandler());
 
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, () => {
-  console.log(`Server listening on port ${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Server listening on port ${PORT}`);
+  });
+}
+
+export { app, adminRateLimiter };

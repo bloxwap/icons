@@ -8,18 +8,32 @@ on:
     paths: ['apps/docs/**', 'packages/icons/**', 'assets/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  group: docs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  security:
+    # Release scan, parallel with build. Skipped on PRs.
+    if: github.event_name != 'pull_request'
+    uses: bloxwap/.github/.github/workflows/security-scan.yml@c5218cfdc6193c34372bf94d48c9a89c0e75c9c9 # v1.2.0
+    permissions:
+      contents: read
+    with:
+      runs-on: '["self-hosted","macOS","ARM64"]'
+      profile: release
+      secrets-days: "7"
+    secrets:
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_SECURITY_WEBHOOK_URL }}
+
   build:
     # GitHub-hosted ubuntu-24.04 is free on public repos and provides 1 Gbps Pages upload + native GNU tar.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
     env:
       NEXT_PUBLIC_BASE_PATH: /icons
       NEXT_PUBLIC_SITE_URL: https://bloxwap.github.io
@@ -34,7 +48,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
-          cache: pnpm
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Build static docs and install Chromium in parallel
         run: |
@@ -55,13 +69,13 @@ jobs:
           wait "$p_test" || rc=1
           exit "$rc"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           path: apps/docs/out
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
-    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [build, security]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

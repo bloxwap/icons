@@ -84,7 +84,24 @@ export const TOKEN_LIST_CACHE_KEY = "token-list-v6";
 export const GECKO_LOGO_LIST_CACHE_KEY = "token-gecko-logos-v2";
 const TOKEN_LIST_FETCH_TIMEOUT_MS = 8000;
 
-const normalizeLogoUrl = (url: string) => url.replace("coin-images.coingecko.com", "assets.coingecko.com");
+const normalizeLogoUrl = (url: string): string => {
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.protocol === "https:" &&
+      parsed.hostname === "coin-images.coingecko.com" &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port
+    ) {
+      parsed.hostname = "assets.coingecko.com";
+      return parsed.href;
+    }
+  } catch {
+    return url;
+  }
+  return url;
+};
 const normalizeGeckoKey = (value: string) => value.trim().toLowerCase();
 
 const getCatalogLogos = (catalog: CoinGeckoCatalog) => {

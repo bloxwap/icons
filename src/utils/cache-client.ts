@@ -20,11 +20,17 @@ redis.on("error", (error) => {
   console.error("[error] [redis]", error);
 });
 
+export const DEFAULT_CACHE_TTL_SECONDS = 60 * 60 * 24 * 7;
+
 export const sluggify = (input: string) => {
   const slug = decodeURIComponent(input)
     .toLowerCase()
-    .replace(/[^\w\/]+/g, "-");
-  return slug.replace(/^-+/, "").replace(/-+$/, "");
+    .replace(/[^\w/]+/g, "-");
+  let start = 0;
+  let end = slug.length;
+  while (start < end && slug.charCodeAt(start) === 45) start++;
+  while (end > start && slug.charCodeAt(end - 1) === 45) end--;
+  return slug.slice(start, end);
 };
 
 /**
@@ -38,17 +44,17 @@ export type RedisCacheObject = {
   ContentType: string;
 };
 
-export const setCache = async (payload: { Key: string; Body: Buffer; ContentType: string }, ttl?: string | number) => {
+export const setCache = async (
+  payload: { Key: string; Body: Buffer; ContentType: string },
+  ttl: string | number = DEFAULT_CACHE_TTL_SECONDS,
+) => {
   try {
     const cacheObject: RedisCacheObject = {
       Body: payload.Body.toString("base64"),
       ContentType: payload.ContentType,
     };
-    if (ttl) {
-      await withTimeout(redis.set(payload.Key, JSON.stringify(cacheObject), "EX", ttl), REDIS_TIMEOUT_MS, "redis set");
-    } else {
-      await withTimeout(redis.set(payload.Key, JSON.stringify(cacheObject)), REDIS_TIMEOUT_MS, "redis set");
-    }
+    const effectiveTtl = ttl ?? DEFAULT_CACHE_TTL_SECONDS;
+    await withTimeout(redis.set(payload.Key, JSON.stringify(cacheObject), "EX", effectiveTtl), REDIS_TIMEOUT_MS, "redis set");
     return true;
   } catch (error) {
     console.error("[error] [cache] [failed to set]", payload.Key);
