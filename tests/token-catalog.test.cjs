@@ -119,6 +119,9 @@ test("compiles Uniswap, SushiSwap, Canto, 1inch, and CoinGecko sources with norm
         tokens: [
           { chainId: 1, address: "0xUni1", logoURI: "https://coin-images.coingecko.com/uni.png" },
           { chainId: 1, address: "0xUni1", logoURI: "https://ignored.example/dup.png" },
+          { chainId: 1, address: "0xSpoofSub", logoURI: "https://coin-images.coingecko.com.attacker.com/x.png" },
+          { chainId: 1, address: "0xSpoofQuery", logoURI: "https://attacker.com/?coin-images.coingecko.com" },
+          { chainId: 1, address: "0xInvalidUrl", logoURI: "not-a-valid-url" },
           { chainId: 1, address: "0xIpfs", logoURI: "ipfs://QmHash" },
           { chainId: 1, address: "0xNoLogo" },
         ],
@@ -152,6 +155,9 @@ test("compiles Uniswap, SushiSwap, Canto, 1inch, and CoinGecko sources with norm
   try {
     const result = await tokenListModule.compileTokenList();
     assert.equal(result.tokens[1]["0xuni1"], "https://assets.coingecko.com/uni.png");
+    assert.equal(result.tokens[1]["0xspoofsub"], "https://coin-images.coingecko.com.attacker.com/x.png");
+    assert.equal(result.tokens[1]["0xspoofquery"], "https://attacker.com/?coin-images.coingecko.com");
+    assert.equal(result.tokens[1]["0xinvalidurl"], "not-a-valid-url");
     assert.equal(result.tokens[1]["0xipfs"], undefined);
     assert.equal(
       result.tokens[1]["0xsushirel"],

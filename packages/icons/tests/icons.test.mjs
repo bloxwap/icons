@@ -101,7 +101,7 @@ test('all aliases share their canonical component rather than duplicating artwor
   }
 });
 
-test('serialization preserves paint, escapes all XML attribute entities, and rejects invalid widths', () => {
+test('serialization preserves paint, escapes all XML attribute entities, and rejects invalid widths and stroke caps/joins', () => {
   const svg = toSvg(check, {color: '#11aa33', strokeWidth: 3, fill: 'none', strokeLinecap: 'square', strokeLinejoin: 'bevel'});
   assert.match(svg, /stroke="#11aa33" stroke-width="3" stroke-linecap="square" stroke-linejoin="bevel"/);
   assert.equal(decodeURIComponent(toDataUri(check).split(',')[1]), toSvg(check));
@@ -112,6 +112,18 @@ test('serialization preserves paint, escapes all XML attribute entities, and rej
   assert.match(escaped, /stroke="&apos;&quot;&lt;&gt;&amp;"/);
   assert.match(toSvg(check, {strokeWidth: 0}), /stroke-width="0"/);
   for (const strokeWidth of [NaN, Infinity, -Infinity, -1]) assert.throws(() => toSvg(check, {strokeWidth}), RangeError);
+  for (const strokeLinecap of ['butt', 'round', 'square']) {
+    assert.match(toSvg(check, {strokeLinecap}), new RegExp(`stroke-linecap="${strokeLinecap}"`));
+  }
+  for (const strokeLinejoin of ['miter', 'round', 'bevel']) {
+    assert.match(toSvg(check, {strokeLinejoin}), new RegExp(`stroke-linejoin="${strokeLinejoin}"`));
+  }
+  for (const bad of ['round"><script>alert(1)</script><g x="', 'round" onload="alert(1)', '', 'invalid', 'ROUND']) {
+    assert.throws(() => toSvg(check, {strokeLinecap: bad}), RangeError);
+    assert.throws(() => toSvg(check, {strokeLinejoin: bad}), RangeError);
+    assert.throws(() => toDataUri(check, {strokeLinecap: bad}), RangeError);
+    assert.throws(() => toDataUri(check, {strokeLinejoin: bad}), RangeError);
+  }
 });
 
 test('native sources encode ASCII and non-ASCII SVG via btoa and portable base64 fallback', () => {

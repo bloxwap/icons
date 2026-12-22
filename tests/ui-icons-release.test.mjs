@@ -24,7 +24,7 @@ test('branches, mismatched tags, other packages, and private packages cannot pub
 test('the CLI validates the tag and writes GitHub outputs when configured', () => {
   const dir = mkdtempSync(join(tmpdir(), 'icons-release-'));
   const output = join(dir, 'github-output');
-  const env = {...process.env, GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'icons-v0.1.2'};
+  const env = {...process.env, GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'icons-v0.1.3'};
   try {
     const withoutOutput = spawnSync(process.execPath, ['scripts/release-ui-icons.mjs'], {encoding: 'utf8', env});
     assert.equal(withoutOutput.status, 0, withoutOutput.stderr);
@@ -33,9 +33,9 @@ test('the CLI validates the tag and writes GitHub outputs when configured', () =
     const withOutput = spawnSync(process.execPath, ['scripts/release-ui-icons.mjs'], {encoding: 'utf8', env: {...env, GITHUB_OUTPUT: output}});
     assert.equal(withOutput.status, 0, withOutput.stderr);
     const written = readFileSync(output, 'utf8');
-    assert.match(written, /^version=0\.1\.2$/m);
+    assert.match(written, /^version=0\.1\.3$/m);
     assert.match(written, /^dist_tag=latest$/m);
-    assert.match(written, /^archive=\.\/artifacts\/bloxwap-icons-0\.1\.2\.tgz$/m);
+    assert.match(written, /^archive=\.\/artifacts\/bloxwap-icons-0\.1\.3\.tgz$/m);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

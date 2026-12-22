@@ -1,16 +1,25 @@
 import { Request, Response } from "express";
+import sharp from "sharp";
 import { getCache, saveFileToS3AndCache } from "../../utils/cache-client";
 import { doesFileExistInS3 } from "../../utils/s3-client";
 import { TOKEN_LIST_CACHE_KEY, TokenList, compileTokenList } from "../token-list";
-import { fetchBufferWithTimeout } from "../../utils/async-timeout";
+import {
+  COINGECKO_ALLOWED_HOSTS,
+  fetchBufferWithTimeout,
+  isAllowedCoinGeckoUrl,
+  parseSafeRemoteUrl,
+} from "../../utils/async-timeout";
+import { sanitizeLogValue, verifyAdminAuthorization } from "../../utils/admin-auth";
+import { ALLOWED_RASTER_FORMATS, MAX_INPUT_PIXELS } from "../../utils/image-resize";
 
 const TOKEN_IMAGE_FETCH_TIMEOUT_MS = 8000;
 const FETCH_CONCURRENCY = 8;
 
 export default async (req: Request, res: Response) => {
-  const { authorization } = req.headers;
-  if (authorization !== "Llama " + process.env.ADMIN_AUTH) {
-    return res.status(403).send("UNAUTHORIZED");
+  const authorization = req?.headers?.authorization;
+  const auth = verifyAdminAuthorization(authorization);
+  if (!auth.ok) {
+    return res.status(auth.status).send(auth.body);
   }
 
   try {
@@ -28,7 +37,7 @@ export default async (req: Request, res: Response) => {
     for (const chain in tokenList.tokens) {
       for (const token in tokenList.tokens[chain]) {
         const imgUrl = tokenList.tokens[chain][token];
-        if (imgUrl.startsWith("https://assets.coingecko.com")) {
+        if (isAllowedCoinGeckoUrl(imgUrl)) {
           tasks.push({ key: `token/${chain}/${token}`, imgUrl });
         }
       }
@@ -37,7 +46,7 @@ export default async (req: Request, res: Response) => {
     const geckoTokens = tokenList.gecko ?? {};
     for (const geckoId in geckoTokens) {
       const imgUrl = geckoTokens[geckoId];
-      if (imgUrl.startsWith("https://assets.coingecko.com")) {
+      if (isAllowedCoinGeckoUrl(imgUrl)) {
         tasks.push({ key: `token/gecko/${geckoId}`, imgUrl });
       }
     }
@@ -53,7 +62,7 @@ export default async (req: Request, res: Response) => {
           await fetchAndSaveTokenImage(task.key, task.imgUrl);
           processed++;
           if (processed % 25 === 0) {
-            console.log(`processed ${processed}`);
+            console.log("processed %d", processed);
           }
         }
       }),
@@ -66,25 +75,49 @@ export default async (req: Request, res: Response) => {
   }
 };
 
-const fetchAndSaveTokenImage = async (key: string, imgUrl: string) => {
-  if (!imgUrl.startsWith("https://assets.coingecko.com")) return;
+export const fetchAndSaveTokenImage = async (key: string, imgUrl: string) => {
+  let parsed: URL;
+  try {
+    parsed = parseSafeRemoteUrl(imgUrl, COINGECKO_ALLOWED_HOSTS);
+  } catch {
+    return;
+  }
 
   const exists = await doesFileExistInS3(key);
   if (exists) return;
 
-  const tokenImage = await fetchBufferWithTimeout(imgUrl.replace("/thumb/", "/large/"), TOKEN_IMAGE_FETCH_TIMEOUT_MS);
+  parsed.pathname = parsed.pathname.replace("/thumb/", "/large/");
+  const tokenImage = await fetchBufferWithTimeout(parsed.href, TOKEN_IMAGE_FETCH_TIMEOUT_MS, {
+    allowedHosts: COINGECKO_ALLOWED_HOSTS,
+  });
 
-  if (isValidImage(tokenImage)) {
+  const format = await getValidatedRasterFormat(tokenImage);
+  if (format) {
     await saveFileToS3AndCache({
       Key: key,
       Body: tokenImage.buffer,
-      ContentType: tokenImage.contentType || "image/jpeg",
+      ContentType: `image/${format}`,
     });
 
-    console.log(`saved ${imgUrl}`);
+    console.log("saved %s", sanitizeLogValue(parsed.href));
   }
 };
 
-const isValidImage = (res: { contentType: string | null; ok: boolean }) => {
-  return !!(res.ok && res.contentType?.startsWith("image"));
+const getValidatedRasterFormat = async (res: {
+  buffer: Buffer;
+  contentType: string | null;
+  ok: boolean;
+}): Promise<string | null> => {
+  if (!res.ok || !res.contentType?.toLowerCase().startsWith("image/") || res.buffer.length === 0) {
+    return null;
+  }
+  try {
+    const metadata = await sharp(res.buffer, { limitInputPixels: MAX_INPUT_PIXELS }).metadata();
+    if (!metadata.format || !ALLOWED_RASTER_FORMATS.has(metadata.format)) {
+      return null;
+    }
+    return metadata.format;
+  } catch {
+    return null;
+  }
 };

@@ -74,18 +74,81 @@ function mockRes() {
   };
 }
 
-test("async-timeout handles success, timeout, JSON fetches, and buffer fetches", async () => {
+test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and SSRF/size protections", async () => {
   assert.equal(await asyncTimeout.withTimeout(Promise.resolve("ok"), 50, "fast"), "ok");
   await assert.rejects(
     asyncTimeout.withTimeout(new Promise(() => {}), 5, "slow"),
     err => err instanceof asyncTimeout.TimeoutError && err.name === "TimeoutError" && /slow timed out after 5ms/.test(err.message),
   );
 
+  // IPv4 and IPv6 private/reserved SSRF range checks
+  for (const blockedIp of [
+    "0.0.0.0",
+    "10.0.0.1",
+    "100.64.0.1",
+    "127.0.0.1",
+    "169.254.169.254",
+    "172.16.0.1",
+    "192.0.0.1",
+    "192.0.2.1",
+    "192.168.1.1",
+    "198.18.0.1",
+    "198.51.100.1",
+    "203.0.113.1",
+    "224.0.0.1",
+    "240.0.0.1",
+    "::",
+    "::1",
+    "[::1]",
+    "::ffff:169.254.169.254",
+    "::ffff:a9fe:a9fe",
+    "::ffff:127.0.0.1",
+    "64:ff9b::1",
+    "100::1",
+    "2001:db8::1",
+    "2001::1",
+    "2002:c0a8:101::1",
+    "fc00::1",
+    "fd12::1",
+    "fe80::1%en0",
+    "fec0::1",
+    "ff02::1",
+    "not-an-ip",
+  ]) {
+    assert.equal(asyncTimeout.isPrivateOrReservedIp(blockedIp), true, `expected blocked: ${blockedIp}`);
+  }
+  for (const publicIp of ["1.1.1.1", "93.184.215.14", "2606:4700:4700::1111", "::ffff:1.1.1.1"]) {
+    assert.equal(asyncTimeout.isPrivateOrReservedIp(publicIp), false, `expected public: ${publicIp}`);
+  }
+
+  // CoinGecko URL strict parsing (blocks substring/userinfo/port/protocol bypasses)
+  assert.equal(asyncTimeout.isAllowedCoinGeckoUrl("https://assets.coingecko.com/coins/images/1/large/btc.png"), true);
+  for (const badUrl of [
+    "http://assets.coingecko.com/x.png",
+    "https://assets.coingecko.com.attacker.com/x.png",
+    "https://assets.coingecko.com@169.254.169.254/latest/meta-data/",
+    "https://assets.coingecko.com:8443/x.png",
+    "https://localhost/x.png",
+    "https://foo.localhost/x.png",
+    "https://foo.local/x.png",
+    "https://metadata.google.internal/x.png",
+    "https://169.254.169.254/latest/meta-data/",
+    "https://[::1]/x.png",
+    "not a url",
+  ]) {
+    assert.equal(asyncTimeout.isAllowedCoinGeckoUrl(badUrl), false, `expected rejected: ${badUrl}`);
+  }
+
+  const publicLookup = async () => [{ address: "93.184.215.14" }];
+  const privateLookup = async () => [{ address: "169.254.169.254" }];
+  const emptyLookup = async () => [];
+
   // Branch where timer callback never had a timeout handle cleared (covered naturally via sync throw/resolve)
   const origFetch = globalThis.fetch;
   try {
-    globalThis.fetch = async (_url, { signal }) => {
+    globalThis.fetch = async (_url, { signal, redirect }) => {
       assert(signal instanceof AbortSignal);
+      assert.equal(redirect, "error");
       return {
         ok: true,
         status: 200,
@@ -94,11 +157,35 @@ test("async-timeout handles success, timeout, JSON fetches, and buffer fetches",
         json: async () => ({ hello: "world" }),
       };
     };
-    assert.deepEqual(await asyncTimeout.fetchJsonWithTimeout("https://example.com/data.json", 50), { hello: "world" });
+    assert.deepEqual(
+      await asyncTimeout.fetchJsonWithTimeout("https://example.com/data.json", 50, { lookup: publicLookup }),
+      { hello: "world" },
+    );
+
+    // Streamed JSON response
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      url: "https://example.com/stream.json",
+      headers: new Headers({ "content-type": "application/json" }),
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"streamed":true}'));
+          controller.close();
+        },
+      }),
+    });
+    assert.deepEqual(
+      await asyncTimeout.fetchJsonWithTimeout("https://example.com/stream.json", 50, { lookup: publicLookup }),
+      { streamed: true },
+    );
 
     // Non-ok JSON response
     globalThis.fetch = async () => ({ ok: false, status: 503 });
-    await assert.rejects(asyncTimeout.fetchJsonWithTimeout("https://example.com/fail", 50), /Request failed with 503/);
+    await assert.rejects(
+      asyncTimeout.fetchJsonWithTimeout("https://example.com/fail", 50, { lookup: publicLookup }),
+      /Request failed with 503/,
+    );
 
     // Abort timeout triggers AbortController.abort() in fetchJsonWithTimeout
     let jsonAborted = false;
@@ -108,23 +195,88 @@ test("async-timeout handles success, timeout, JSON fetches, and buffer fetches",
         reject(new Error("aborted"));
       });
     });
-    await assert.rejects(asyncTimeout.fetchJsonWithTimeout("https://example.com/hang", 5), /aborted/);
+    await assert.rejects(
+      asyncTimeout.fetchJsonWithTimeout("https://example.com/hang", 5, { lookup: publicLookup }),
+      /aborted/,
+    );
     assert.equal(jsonAborted, true);
 
-    // OK buffer response
-    globalThis.fetch = async () => ({
-      ok: true,
-      status: 200,
-      url: "https://example.com/img.png",
-      headers: new Headers({ "content-type": "image/png" }),
-      arrayBuffer: async () => Uint8Array.from([1, 2, 3]).buffer,
-    });
-    const bufOk = await asyncTimeout.fetchBufferWithTimeout("https://example.com/img.png", 50);
+    // OK buffer response (arrayBuffer fallback)
+    globalThis.fetch = async (_url, { redirect }) => {
+      assert.equal(redirect, "error");
+      return {
+        ok: true,
+        status: 200,
+        url: "https://example.com/img.png",
+        headers: new Headers({ "content-type": "image/png" }),
+        arrayBuffer: async () => Uint8Array.from([1, 2, 3]).buffer,
+      };
+    };
+    const bufOk = await asyncTimeout.fetchBufferWithTimeout("https://example.com/img.png", 50, { lookup: publicLookup });
     assert.equal(bufOk.ok, true);
     assert.equal(bufOk.status, 200);
     assert.equal(bufOk.contentType, "image/png");
     assert.equal(bufOk.responseUrl, "https://example.com/img.png");
     assert.deepEqual(bufOk.buffer, Buffer.from([1, 2, 3]));
+
+    // Public IP literal skips DNS lookup and succeeds
+    const ipBufOk = await asyncTimeout.fetchBufferWithTimeout("https://1.1.1.1/img.png", 50);
+    assert.equal(ipBufOk.ok, true);
+
+    // SSRF DNS rejection (private IP and empty DNS)
+    await assert.rejects(
+      asyncTimeout.fetchBufferWithTimeout("https://evil.example/img.png", 50, { lookup: privateLookup }),
+      /Blocked private or reserved IP/,
+    );
+    await assert.rejects(
+      asyncTimeout.fetchBufferWithTimeout("https://empty.example/img.png", 50, { lookup: emptyLookup }),
+      /no addresses/,
+    );
+
+    // Content-Length cap enforcement
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      url: "https://example.com/big.png",
+      headers: new Headers({ "content-type": "image/png", "content-length": "99999999" }),
+      arrayBuffer: async () => new ArrayBuffer(0),
+    });
+    await assert.rejects(
+      asyncTimeout.fetchBufferWithTimeout("https://example.com/big.png", 50, { lookup: publicLookup, maxBytes: 16 }),
+      /maximum allowed size/,
+    );
+
+    // Streamed body byte cap enforcement
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      url: "https://example.com/stream-big.png",
+      headers: new Headers({ "content-type": "image/png" }),
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(10));
+          controller.enqueue(new Uint8Array(10));
+          controller.close();
+        },
+      }),
+    });
+    await assert.rejects(
+      asyncTimeout.fetchBufferWithTimeout("https://example.com/stream-big.png", 50, { lookup: publicLookup, maxBytes: 15 }),
+      /maximum allowed size/,
+    );
+
+    // ArrayBuffer fallback byte cap enforcement
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      url: "https://example.com/ab-big.png",
+      headers: new Headers({ "content-type": "image/png" }),
+      arrayBuffer: async () => new Uint8Array(20).buffer,
+    });
+    await assert.rejects(
+      asyncTimeout.fetchBufferWithTimeout("https://example.com/ab-big.png", 50, { lookup: publicLookup, maxBytes: 15 }),
+      /maximum allowed size/,
+    );
 
     // Non-ok buffer response
     globalThis.fetch = async () => ({
@@ -133,7 +285,7 @@ test("async-timeout handles success, timeout, JSON fetches, and buffer fetches",
       url: "https://example.com/missing.png",
       headers: new Headers(),
     });
-    const bufMiss = await asyncTimeout.fetchBufferWithTimeout("https://example.com/missing.png", 50);
+    const bufMiss = await asyncTimeout.fetchBufferWithTimeout("https://example.com/missing.png", 50, { lookup: publicLookup });
     assert.equal(bufMiss.ok, false);
     assert.equal(bufMiss.status, 404);
     assert.equal(bufMiss.buffer.length, 0);
@@ -146,7 +298,10 @@ test("async-timeout handles success, timeout, JSON fetches, and buffer fetches",
         reject(new Error("aborted"));
       });
     });
-    await assert.rejects(asyncTimeout.fetchBufferWithTimeout("https://example.com/hang.png", 5), /aborted/);
+    await assert.rejects(
+      asyncTimeout.fetchBufferWithTimeout("https://example.com/hang.png", 5, { lookup: publicLookup }),
+      /aborted/,
+    );
     assert.equal(bufAborted, true);
   } finally {
     globalThis.fetch = origFetch;
@@ -242,17 +397,34 @@ test("root and purge routes enforce auth, validate input, purge caches, and repo
   const origAdmin = process.env.ADMIN_AUTH;
   const origError = console.error;
   const origLog = console.log;
-  process.env.ADMIN_AUTH = "secret-token";
-  console.error = () => {};
+  const errorCalls = [];
+  console.error = (...args) => { errorCalls.push(args); };
   console.log = () => {};
   try {
-    // Unauthorized (missing req/headers/wrong auth)
-    for (const req of [undefined, {}, { headers: { authorization: "wrong" } }]) {
+    // Fail-closed when ADMIN_AUTH is unset or whitespace-only (rejects "Llama undefined")
+    delete process.env.ADMIN_AUTH;
+    for (const auth of ["Llama undefined", "Llama ", undefined]) {
+      const res = mockRes();
+      await purgeRoute({ headers: { authorization: auth }, body: { urls: ["https://icons.llamao.fi/a"] } }, res);
+      assert.equal(res.statusCode, 503);
+      assert.equal(res.body, "ADMIN AUTH NOT CONFIGURED");
+    }
+    process.env.ADMIN_AUTH = "   ";
+    const blankRes = mockRes();
+    await purgeRoute({ headers: { authorization: "Llama    " }, body: { urls: ["https://icons.llamao.fi/a"] } }, blankRes);
+    assert.equal(blankRes.statusCode, 503);
+
+    process.env.ADMIN_AUTH = "secret-token";
+    errorCalls.length = 0;
+
+    // Unauthorized (missing req/headers/wrong auth) & verify raw Authorization header is NEVER logged
+    for (const req of [undefined, {}, { headers: { authorization: "Llama leaked-credential-123" } }]) {
       const res = mockRes();
       await purgeRoute(req, res);
       assert.equal(res.statusCode, 403);
       assert.equal(res.body, "UNAUTHORIZED");
     }
+    assert(!JSON.stringify(errorCalls).includes("leaked-credential-123"), "raw Authorization header must never be logged");
 
     const authHeaders = { authorization: "Llama secret-token" };
     // Missing/invalid/empty urls
@@ -291,12 +463,16 @@ test("root and purge routes enforce auth, validate input, purge caches, and repo
     assert.equal(cfFailRes.statusCode, 500);
     assert.equal(cfFailRes.body, "ERROR");
 
-    // Exception -> 500
+    // Exception -> 500 & static format string prevents %j / newline log forging
+    errorCalls.length = 0;
     purgeCloudflareCacheMock = async () => { throw new Error("cf boom"); };
     const throwRes = mockRes();
-    await purgeRoute({ headers: authHeaders, body: { urls: ["https://icons.llamao.fi/a"] } }, throwRes);
+    await purgeRoute({ headers: authHeaders, body: { urls: ["https://icons.llamao.fi/%j\r\nforged"] } }, throwRes);
     assert.equal(throwRes.statusCode, 500);
     assert.equal(throwRes.body, "ERROR");
+    assert.equal(errorCalls[0][0], "[error] [purge] %s");
+    assert(!String(errorCalls[0][1]).includes("\n"));
+    assert(errorCalls[0][2] instanceof Error);
   } finally {
     console.error = origError;
     console.log = origLog;
