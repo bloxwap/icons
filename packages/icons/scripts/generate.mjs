@@ -54,12 +54,15 @@ export function generate(rootDir, {check = false} = {}) {
       }
       for (const platform of ['react', 'native']) outputs.set(`src/${platform}/${icon.name}.ts`, `${header}export {${canonical.symbol} as ${icon.symbol}} from './${canonical.name}.js';\n`);
     } else {
-      const geometry = nodes.map(([tag, attrs], index) => {
+      const makeNode = ([tag, attrs], key) => {
         const props = Object.fromEntries(Object.entries(attrs).map(([k, v]) => [reactAttribute(k), v]));
-        props.vectorEffect = 'var(--bloxwap-icon-vector-effect, none)';
-        return `/* @__PURE__ */ el(${JSON.stringify(tag)}, ${JSON.stringify({...props, key: index})})`;
-      }).join(',\n  ');
-      outputs.set(`src/react/${icon.name}.ts`, `${header}import {createIcon, el, type IconComponent} from './create-icon.js';\nexport const ${icon.symbol}: IconComponent = /* @__PURE__ */ createIcon(${JSON.stringify(icon.name)}, [\n  ${geometry}\n]${icon.strokeWidth !== undefined ? `, ${icon.strokeWidth}` : ''});\n`);
+        if (key !== undefined) props.key = key;
+        return `/* @__PURE__ */ el(${JSON.stringify(tag)}, ${JSON.stringify(props)})`;
+      };
+      const geometry = nodes.length === 1
+        ? makeNode(nodes[0])
+        : `[\n  ${nodes.map((node, index) => makeNode(node, index)).join(',\n  ')}\n]`;
+      outputs.set(`src/react/${icon.name}.ts`, `${header}import {createIcon, el, type IconComponent} from './create-icon.js';\nexport const ${icon.symbol}: IconComponent = /* @__PURE__ */ createIcon(${JSON.stringify(icon.name)}, ${geometry}${icon.strokeWidth !== undefined ? `, ${icon.strokeWidth}` : ''});\n`);
       outputs.set(`src/native/${icon.name}.ts`, `${header}import {${icon.symbol} as definition} from '../definitions/${icon.name}.js';\nimport {createIcon, type IconComponent} from './create-icon.js';\nexport const ${icon.symbol}: IconComponent = /* @__PURE__ */ createIcon(definition);\n`);
     }
     outputs.set(`svg/${icon.name}.svg`, optimized + '\n');

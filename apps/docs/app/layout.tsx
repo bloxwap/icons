@@ -1,7 +1,5 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
-import { BloxwapSans } from '@bloxwap/font/sans';
-import { BloxwapMono } from '@bloxwap/font/mono';
 import { tokens } from '@bloxwap/hig-tokens';
 import { Provider } from '@/components/provider';
 import { basePath, siteUrl } from '@/lib/site';
@@ -34,7 +32,7 @@ export const metadata: Metadata = {
     },
   },
   icons: {
-    icon: [{ url: `${basePath}/icon.svg`, type: 'image/svg+xml' }],
+    icon: [{ url: `${basePath}/logos/bloxwap-icon-green.svg`, type: 'image/svg+xml' }],
   },
   openGraph: {
     title: siteTitle,
@@ -59,7 +57,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html
       lang="en"
       dir="ltr"
-      className={`${BloxwapSans.variable} ${BloxwapMono.variable} dark`}
+      className="dark"
       style={{ colorScheme: 'dark' }}
       suppressHydrationWarning
     >

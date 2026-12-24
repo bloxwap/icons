@@ -1,6 +1,12 @@
 @import 'tailwindcss';
+@import '@bloxwap/font/css/sans-core';
+@import '@bloxwap/font/css/mono-core';
 @import 'fumadocs-ui/css/neutral.css';
-@import 'fumadocs-ui/css/preset.css';
+@import 'fumadocs-ui/css/lib/base.css';
+@import 'fumadocs-ui/css/lib/shiki.css';
+@import 'fumadocs-ui/css/generated/docs.css';
+@import 'fumadocs-ui/css/generated/shared.css';
+@plugin '../node_modules/fumadocs-ui/dist/tailwind/typography.js';
 @import '@bloxwap/hig-tokens/css';
 @import '@bloxwap/hig-react/css';
 @import '../styles/hig-bridge.css';

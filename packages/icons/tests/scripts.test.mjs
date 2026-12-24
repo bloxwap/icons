@@ -15,13 +15,47 @@ test('optimizeIcon optimizes valid shapes, preserves circles, escapes attributes
     name: 'sample',
     nodes: [
       ['circle', {cx: 12, cy: 12, r: 8, fill: 'none'}],
+      ['rect', {x: 4, y: 4, width: 16, height: 16}],
+      ['ellipse', {cx: 12, cy: 12, rx: 6, ry: 4}],
       ['path', {d: 'M4 12 L20 12', 'stroke-dasharray': '2 2'}],
     ],
     strokeWidth: 1.5,
   });
   assert.equal(result.nodes[0][0], 'circle');
+  assert.equal(result.nodes[1][0], 'rect');
+  assert.equal(result.nodes[2][0], 'ellipse');
   assert.match(result.svg, /stroke-width="1.5"/);
   assert.match(result.body, /stroke-dasharray="2 2"/);
+
+  // Lines, polylines, and polygons convert to path (and merge) while circles stay intact;
+  // omitted line coordinates default to 0 and degenerate/empty points stay unconverted.
+  const merged = optimizeIcon({
+    name: 'lines-and-polys',
+    nodes: [
+      ['circle', {cx: 12, cy: 12, r: 10}],
+      ['line', {x1: 12, y1: 8, x2: 12, y2: 12}],
+      ['line', {x1: 12, y1: 16, x2: 12.01, y2: 16}],
+      ['polyline', {points: '2 12 6 12 8 15'}],
+      ['polygon', {points: '2 2 6 2 4 6'}],
+    ],
+  });
+  assert.equal(merged.nodes[0][0], 'circle');
+  assert.equal(merged.nodes.length, 2);
+  assert.equal(merged.nodes[1][0], 'path');
+  assert.match(merged.nodes[1][1].d, /[zZ]/);
+
+  const defaultLineAndBadPoly = optimizeIcon({
+    name: 'edge-lines',
+    nodes: [
+      ['line', {x2: 4}],
+      ['line', {x1: 4}],
+      ['polyline', {points: '1 2'}],
+      ['polyline', {points: 'none'}],
+      ['polygon', {points: '1 2 3'}],
+      ['polygon', {}],
+    ],
+  });
+  assert.deepEqual(defaultLineAndBadPoly.nodes.map(([tag]) => tag), ['path', 'polyline', 'polyline', 'polygon']);
 
   // Default strokeWidth (2) and attribute escaping
   const escaped = optimizeIcon({
@@ -101,7 +135,7 @@ test('generate produces definitions, react, native, svg, aliases, checks stalene
           symbol: 'ChartLine',
           source: 'test@1.0.0',
           strokeWidth: 1.5,
-          nodes: [['path', {d: 'M2 20 L22 4'}]],
+          nodes: [['circle', {cx: 12, cy: 12, r: 6}], ['path', {d: 'M2 20 L22 4'}]],
         },
         {
           name: 'chart-alias',
@@ -109,7 +143,7 @@ test('generate produces definitions, react, native, svg, aliases, checks stalene
           source: 'test@1.0.0',
           strokeWidth: 1.5,
           aliasOf: 'chart-line',
-          nodes: [['path', {d: 'M2 20 L22 4'}]],
+          nodes: [['circle', {cx: 12, cy: 12, r: 6}], ['path', {d: 'M2 20 L22 4'}]],
         },
         {
           name: 'plain-alias',
@@ -132,6 +166,8 @@ test('generate produces definitions, react, native, svg, aliases, checks stalene
     assert.match(readFileSync(join(dir, 'src/react/index.ts'), 'utf8'), /SampleIcon, SampleIcon as AliasOne, SampleIcon as AliasTwo/);
     assert.match(readFileSync(join(dir, 'src/native/chart-alias.ts'), 'utf8'), /export \{ChartLine as ChartAlias\} from '\.\/chart-line\.js';/);
     assert.match(readFileSync(join(dir, 'src/react/sample-icon.ts'), 'utf8'), /strokeDasharray/);
+    assert.doesNotMatch(readFileSync(join(dir, 'src/react/sample-icon.ts'), 'utf8'), /"key":0/);
+    assert.match(readFileSync(join(dir, 'src/react/chart-line.ts'), 'utf8'), /"key":0[\s\S]*"key":1/);
 
     // Check mode on up-to-date outputs succeeds
     assert.equal(runCli(['--check'], dir), 0);

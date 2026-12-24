@@ -8,9 +8,11 @@ export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'ref'> {
 export type IconComponent = (props: IconProps) => ReactNode;
 
 const NON_SCALING_STYLE = Object.freeze({'--bloxwap-icon-vector-effect': 'non-scaling-stroke'}) as SVGProps<SVGSVGElement>['style'];
+const VECTOR_EFFECT = 'var(--bloxwap-icon-vector-effect, none)';
 
 /** Non-overloaded SVG primitive helper to keep typechecking fast and generated modules compact. */
 export function el(tag: string, props: Record<string, string | number>): ReactNode {
+  props.vectorEffect = VECTOR_EFFECT;
   return createElement(tag, props);
 }
 

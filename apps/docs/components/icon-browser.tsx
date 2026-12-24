@@ -3,7 +3,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { tokens } from '@bloxwap/hig-tokens';
 import { toSvg } from '@bloxwap/icons';
-import type { CatalogIcon, Collection, SourceRepository } from '@/lib/catalog';
+import {
+  hydrateCatalogIcon,
+  type CatalogIcon,
+  type Collection,
+  type CompactCatalogIcon,
+  type SourceRepository,
+} from '@/lib/catalog-shared';
 import { CopyButton } from './copy-button';
 import { IconArt } from './icon-art';
 
@@ -55,7 +61,7 @@ export function IconBrowser({
   icons,
   repoBaseUrls,
 }: {
-  icons: CatalogIcon[];
+  icons: CompactCatalogIcon[];
   repoBaseUrls: Record<SourceRepository, string>;
 }) {
   const inspector = useRef<HTMLElement>(null);
@@ -72,10 +78,13 @@ export function IconBrowser({
   const [format, setFormat] = useState<Format>('React');
   const [limit, setLimit] = useState(PAGE_SIZE);
 
-  const { iconsByName, searchableIcons, collectionCounts } = useMemo(() => {
+  const { hydratedIcons, iconsByName, searchableIcons, collectionCounts } = useMemo(() => {
     const byName = new Map<string, CatalogIcon>();
     const counts: Record<Collection | 'all', number> = { all: icons.length, bloxwap: 0, 'pro-chart': 0 };
-    const searchable = icons.map(icon => {
+    const hydrated: CatalogIcon[] = [];
+    const searchable = icons.map(entry => {
+      const icon = hydrateCatalogIcon(entry);
+      hydrated.push(icon);
       byName.set(icon.name, icon);
       for (const item of icon.collections) counts[item]++;
       return {
@@ -83,10 +92,10 @@ export function IconBrowser({
         haystack: [icon.name, icon.symbol, ...icon.aliases].join('\0').toLowerCase(),
       };
     });
-    return { iconsByName: byName, searchableIcons: searchable, collectionCounts: counts };
+    return { hydratedIcons: hydrated, iconsByName: byName, searchableIcons: searchable, collectionCounts: counts };
   }, [icons]);
 
-  const selected = iconsByName.get(selectedName) ?? icons[0];
+  const selected = iconsByName.get(selectedName) ?? hydratedIcons[0];
   const activeStroke = stroke ?? selected?.strokeWidth ?? 2;
 
   const filtered = useMemo(() => {

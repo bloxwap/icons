@@ -2,7 +2,37 @@ import {optimize} from 'svgo';
 
 const tags = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
 const attributes = new Set(['d', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height', 'points', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'clip-rule', 'pathLength', 'stroke-dasharray']);
+const numberPattern = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g;
 const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+
+// Convert line/polyline/polygon to path so SVGO's mergePaths can combine them,
+// while leaving circle/rect/ellipse untouched for hosts that apply fill directly.
+const convertLinesToPath = {
+  name: 'convert-lines-to-path',
+  fn: () => ({
+    element: {
+      enter(node) {
+        if (node.name === 'line') {
+          const {x1 = '0', y1 = '0', x2 = '0', y2 = '0', ...rest} = node.attributes;
+          node.name = 'path';
+          node.attributes = {...rest, d: `M${x1} ${y1}L${x2} ${y2}`};
+        } else if ((node.name === 'polyline' || node.name === 'polygon') && node.attributes.points) {
+          const coords = node.attributes.points.match(numberPattern);
+          if (coords && coords.length >= 4 && coords.length % 2 === 0) {
+            const {points: _, ...rest} = node.attributes;
+            const segments = [];
+            for (let i = 0; i < coords.length; i += 2) {
+              segments.push(`${i === 0 ? 'M' : 'L'}${coords[i]} ${coords[i + 1]}`);
+            }
+            if (node.name === 'polygon') segments.push('Z');
+            node.name = 'path';
+            node.attributes = {...rest, d: segments.join('')};
+          }
+        }
+      },
+    },
+  }),
+};
 
 export function optimizeIcon(icon, optimizer = optimize) {
   if (!icon || typeof icon !== 'object' || !Array.isArray(icon.nodes)) {
@@ -31,6 +61,7 @@ export function optimizeIcon(icon, optimizer = optimize) {
   const document = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   let nodes;
   const optimized = optimizer(document, {multipass: true, plugins: [
+    convertLinesToPath,
     {name: 'preset-default', params: {overrides: {
       // Apple's SVG decoder misreads packed arc flags. Keep them separated.
       convertPathData: {noSpaceAfterFlags: false, floatPrecision: 3},

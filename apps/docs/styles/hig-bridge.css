@@ -35,9 +35,9 @@
 }
 
 /*
- * Host layout for HIG controls. HIG reads --hig-font-sans/--hig-font-mono, which resolve to the
- * @bloxwap/font Next loader variables, so no family bridge is needed. Icon slots and anchors-as-buttons
- * are layout only.
+ * Host layout for HIG controls. HIG reads --hig-font-sans/--hig-font-mono, which fall back to the
+ * 'Bloxwap Sans'/'Bloxwap Mono' families loaded via @bloxwap/font/css/{sans,mono}-core, so no
+ * family bridge is needed. Icon slots and anchors-as-buttons are layout only.
  */
 .hig-button {
   display: inline-flex;

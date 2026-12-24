@@ -18,6 +18,8 @@ function walk(directory) {
       for (const match of html.matchAll(/(?:src|href)="(\/[^"#?]*)(?:[?#][^"]*)?"/g)) {
         const url = match[1];
         if (url.startsWith('//')) continue;
+        // Next.js emits an origin-level <link rel="preconnect" href="/" crossorigin=""/> hint when no next/font preloads exist.
+        if (url === '/' && html.slice(Math.max(0, match.index - 24), match.index).includes('rel="preconnect"')) continue;
         assert(!basePath || url === basePath || url.startsWith(`${basePath}/`), `Unprefixed URL in ${file}: ${url}`);
         const target = join(root, decodeURIComponent(url.slice(basePath.length)));
         assert(existsSync(target) || existsSync(`${target}.html`), `Broken local URL in ${file}: ${url}`);
