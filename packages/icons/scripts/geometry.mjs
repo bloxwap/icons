@@ -5,11 +5,30 @@ const attributes = new Set(['d', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', '
 const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 
 export function optimizeIcon(icon, optimizer = optimize) {
-  for (const [tag, attrs] of icon.nodes) {
-    if (!tags.has(tag) || Object.keys(attrs).some(key => !attributes.has(key))) throw new Error(`Unsupported geometry in ${icon.name}`);
+  if (!icon || typeof icon !== 'object' || !Array.isArray(icon.nodes)) {
+    throw new Error(`Unsupported geometry in ${icon?.name}`);
+  }
+  const strokeWidth = icon.strokeWidth ?? 2;
+  if (typeof strokeWidth !== 'number' || !Number.isFinite(strokeWidth) || strokeWidth < 0) {
+    throw new Error(`Invalid strokeWidth in ${icon.name}`);
+  }
+  for (const entry of icon.nodes) {
+    if (!Array.isArray(entry) || entry.length < 2) {
+      throw new Error(`Unsupported geometry in ${icon.name}`);
+    }
+    const [tag, attrs] = entry;
+    if (
+      !tags.has(tag) ||
+      !attrs ||
+      typeof attrs !== 'object' ||
+      Array.isArray(attrs) ||
+      Object.keys(attrs).some(key => !attributes.has(key))
+    ) {
+      throw new Error(`Unsupported geometry in ${icon.name}`);
+    }
   }
   const body = icon.nodes.map(([tag, attrs]) => `<${tag} ${Object.entries(attrs).map(([key, value]) => `${key}="${escape(value)}"`).join(' ')}/>`).join('');
-  const document = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${icon.strokeWidth ?? 2}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  const document = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   let nodes;
   const optimized = optimizer(document, {multipass: true, plugins: [
     {name: 'preset-default', params: {overrides: {

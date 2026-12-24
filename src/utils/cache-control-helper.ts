@@ -1,9 +1,11 @@
 export const ttlForEveryIntervalOf = (seconds: number) => {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 1) {
+    throw new RangeError("Interval seconds must be a finite number >= 1");
+  }
+  const interval = Math.floor(seconds);
   const now = Math.floor(Date.now() / 1000);
-  const modulus = now % seconds;
-  const nextInterval = now + seconds - modulus;
-  const ttl = nextInterval - now;
-  return ttl;
+  const modulus = now % interval;
+  return interval - modulus;
 };
 
 export const MAX_AGE_1_YEAR = `public, max-age=31536000`;

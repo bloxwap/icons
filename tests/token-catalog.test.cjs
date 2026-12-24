@@ -144,17 +144,96 @@ test("compiles Uniswap, SushiSwap, Canto, 1inch, and CoinGecko sources with norm
 });
 
 test("rejects missing or old catalog without legacy endpoint fallback", async () => {
-  for (const catalog of [{}, { schemaVersion: 1, coins: {} }, { schemaVersion: 2 }]) {
+  for (const catalog of [null, undefined, {}, { schemaVersion: 1, coins: {} }, { schemaVersion: 2 }, { schemaVersion: 2, coins: [] }, { schemaVersion: 2, coins: "bad" }]) {
     currentCatalog = catalog;
-    await assert.rejects(getCGTokenCatelog(), /catalog schema 2/);
+    await assert.rejects(getCGTokenCatelog(), err => !(err instanceof TypeError) && /catalog schema 2/.test(err.message));
     await assert.rejects(tokenListModule.compileTokenList(), /catalog schema 2/);
     await assert.rejects(tokenListModule.compileGeckoLogoList(), /catalog schema 2/);
   }
 });
 
-test("cache-control helpers compute interval TTLs and export standard headers", () => {
+test("compileTokenList prevents prototype pollution, prototype-chain chainId lookup, and malformed upstream crashes", async () => {
+  currentCatalog = {
+    schemaVersion: 2,
+    generatedAt: 3,
+    coins: {
+      __proto__: { name: "Proto", symbol: "P", logoURI: "https://assets.coingecko.com/p.png", platforms: { ethereum: "0x1" } },
+      badCoin: null,
+      c1: {
+        name: "Coin1",
+        symbol: "C1",
+        logoURI: "https://assets.coingecko.com/c1.png",
+        platforms: { toString: "0xabc", constructor: "0xdef", ethereum: 123 },
+      },
+      c2: {
+        name: 123,
+        symbol: "C2",
+        logoURI: 999,
+        platforms: [],
+      },
+    },
+  };
+  fetchJsonMock = async url => {
+    if (url === "https://tokens.uniswap.org/") {
+      return {
+        tokens: [
+          null,
+          { chainId: "__proto__", address: "pollutedKey", logoURI: "https://assets.coingecko.com/evil.png" },
+          { chainId: "constructor", address: "polluted2", logoURI: "https://assets.coingecko.com/evil.png" },
+          { chainId: -1, address: "0xneg", logoURI: "https://assets.coingecko.com/neg.png" },
+          { chainId: 1.5, address: "0xfloat", logoURI: "https://assets.coingecko.com/float.png" },
+          { chainId: 1, address: "__proto__", logoURI: "https://assets.coingecko.com/proto.png" },
+          { chainId: 1, address: "constructor", logoURI: "https://assets.coingecko.com/ctor.png" },
+          { chainId: 1, address: "0x1", logoURI: 12345 },
+          { chainId: 1, address: 999, logoURI: "https://assets.coingecko.com/good.png" },
+          { chainId: 1, address: "0xValid", logoURI: "https://assets.coingecko.com/valid.png" },
+        ],
+      };
+    }
+    if (url === "https://token-list.sushi.com/") {
+      return {
+        tokens: [
+          null,
+          { chainId: 1, address: 42, logoURI: "a.png" },
+          { chainId: 1, address: "0xbad", logoURI: 123 },
+        ],
+      };
+    }
+    if (url.includes("canto.json")) {
+      return [null, { chainId: 7700, address: null, logoURI: "https://canto.example/a.png" }];
+    }
+    if (url.endsWith("/1")) {
+      return {
+        bad: null,
+        badAddr: { address: 123, logoURI: "https://1inch.example/x.png" },
+      };
+    }
+    return {};
+  };
+
+  const result = await tokenListModule.compileTokenList();
+  assert.equal(({}).pollutedkey, undefined);
+  assert.equal(({}).polluted2, undefined);
+  assert.equal(Object.getPrototypeOf(result.tokens), null);
+  assert.equal(Object.getPrototypeOf(result.gecko), null);
+  assert.equal(Object.getPrototypeOf(result.geckoPlatforms), null);
+  assert.equal(result.tokens[1]["0xvalid"], "https://assets.coingecko.com/valid.png");
+  assert.equal(result.tokens[1]["__proto__"], undefined);
+  assert.equal(result.tokens[1]["constructor"], undefined);
+  assert.equal(result.geckoPlatforms.c1, undefined);
+  assert.equal(result.geckoPlatforms.c2, undefined);
+  assert.equal(result.gecko.c1, "https://assets.coingecko.com/c1.png");
+  assert.equal(result.gecko.c2, undefined);
+});
+
+test("cache-control helpers compute interval TTLs, reject invalid intervals, and export standard headers", () => {
   const ttl = cacheControl.ttlForEveryIntervalOf(3600);
-  assert(ttl > 0 && ttl <= 3600);
+  assert(Number.isInteger(ttl) && ttl >= 1 && ttl <= 3600);
+  const floored = cacheControl.ttlForEveryIntervalOf(10.7);
+  assert(Number.isInteger(floored) && floored >= 1 && floored <= 10);
+  for (const invalid of [0, -10, 0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, "3600"]) {
+    assert.throws(() => cacheControl.ttlForEveryIntervalOf(invalid), RangeError, `expected RangeError for ${String(invalid)}`);
+  }
   assert.equal(cacheControl.MAX_AGE_1_YEAR, "public, max-age=31536000");
   assert.equal(cacheControl.MAX_AGE_10_MINUTES, "public, max-age=600");
   assert.equal(cacheControl.MAX_AGE_4_HOURS, "public, max-age=14400");

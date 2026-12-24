@@ -33,6 +33,16 @@ type RedisCacheObject = {
   ContentType: string;
 };
 
+const normalizeTtl = (ttl: string | number | undefined): number => {
+  const parsed =
+    typeof ttl === "number"
+      ? ttl
+      : typeof ttl === "string" && ttl.trim().length > 0
+      ? Number(ttl)
+      : Number.NaN;
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : DEFAULT_CACHE_TTL_SECONDS;
+};
+
 export const setCache = async (
   payload: { Key: string; Body: Buffer; ContentType: string },
   ttl: string | number = DEFAULT_CACHE_TTL_SECONDS,
@@ -42,7 +52,7 @@ export const setCache = async (
       Body: payload.Body.toString("base64"),
       ContentType: payload.ContentType,
     };
-    const effectiveTtl = ttl ?? DEFAULT_CACHE_TTL_SECONDS;
+    const effectiveTtl = normalizeTtl(ttl);
     await withTimeout(redis.set(payload.Key, JSON.stringify(cacheObject), "EX", effectiveTtl), REDIS_TIMEOUT_MS, "redis set");
     return true;
   } catch (error) {
@@ -58,11 +68,21 @@ export const getCache = async (Key: string) => {
     if (res === null) {
       return null;
     }
-    const cacheObject: RedisCacheObject = JSON.parse(res);
+    const cacheObject: unknown = JSON.parse(res);
+    if (
+      !cacheObject ||
+      typeof cacheObject !== "object" ||
+      typeof (cacheObject as RedisCacheObject).Body !== "string" ||
+      typeof (cacheObject as RedisCacheObject).ContentType !== "string" ||
+      (cacheObject as RedisCacheObject).ContentType.length === 0
+    ) {
+      return null;
+    }
+    const { Body, ContentType } = cacheObject as RedisCacheObject;
     const payload = {
       Key,
-      Body: Buffer.from(cacheObject.Body, "base64"),
-      ContentType: cacheObject.ContentType,
+      Body: Buffer.from(Body, "base64"),
+      ContentType,
     };
     return payload;
   } catch (error) {

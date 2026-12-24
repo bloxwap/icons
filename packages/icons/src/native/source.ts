@@ -64,22 +64,24 @@ export function resolveIconSource(
   strokeLinecap: Linecap,
   strokeLinejoin: Linejoin,
 ): Source {
+  const safeColor = typeof color === 'string' ? color : color == null ? '#000000' : String(color);
+  const safeFill = typeof fill === 'string' ? fill : fill == null ? 'none' : String(fill);
   const defaultStroke = definition.strokeWidth ?? ICON_STROKE_WIDTH;
-  if (color === '#000000' && fill === 'none' && strokeWidth === defaultStroke
+  if (safeColor === '#000000' && safeFill === 'none' && strokeWidth === defaultStroke
     && strokeLinecap === 'round' && strokeLinejoin === 'round') {
     return defaultSource(definition);
   }
   let identity = identities.get(definition);
   if (identity === undefined) identities.set(definition, identity = nextIdentity++);
   // Cache hits serialize only paint, never the SVG geometry.
-  const key = `${identity}|${strokeWidth}|${strokeLinecap}|${strokeLinejoin}|${color.length}:${color}|${fill}`;
+  const key = `${identity}|${strokeWidth}|${strokeLinecap}|${strokeLinejoin}|${safeColor.length}:${safeColor}|${safeFill}`;
   if (key === lastKey) return lastSource!;
   let source = sources.get(key);
   if (source) {
     sources.delete(key);
   } else {
-    paintScratch.color = color;
-    paintScratch.fill = fill;
+    paintScratch.color = safeColor;
+    paintScratch.fill = safeFill;
     paintScratch.strokeWidth = strokeWidth;
     paintScratch.strokeLinecap = strokeLinecap;
     paintScratch.strokeLinejoin = strokeLinejoin;

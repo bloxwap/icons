@@ -42,6 +42,24 @@ test('optimizeIcon optimizes valid shapes, preserves circles, escapes attributes
     /Unsupported geometry in bad-attr/,
   );
 
+  // Reject malformed icon/nodes/attrs and invalid or injected strokeWidth
+  for (const badIcon of [
+    null,
+    {name: 'no-nodes', nodes: null},
+    {name: 'bad-entry', nodes: [['path']]},
+    {name: 'null-attrs', nodes: [['path', null]]},
+    {name: 'array-attrs', nodes: [['path', []]]},
+  ]) {
+    assert.throws(() => optimizeIcon(badIcon), /Unsupported geometry/);
+  }
+  for (const badStroke of ['2"><script>', -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => optimizeIcon({name: 'bad-sw', strokeWidth: badStroke, nodes: [['path', {d: 'M0 0h10'}]]}),
+      /Invalid strokeWidth in bad-sw/,
+    );
+  }
+  assert.match(optimizeIcon({name: 'zero-sw', strokeWidth: 0, nodes: [['path', {d: 'M0 0h10'}]]}).svg, /stroke-width="0"/);
+
   // Reject unexpected optimized element emitted by optimizer
   assert.throws(
     () => optimizeIcon(
@@ -140,11 +158,15 @@ test('generate produces definitions, react, native, svg, aliases, checks stalene
     writeFileSync(join(dir, 'svg/sample-icon.svg'), '<svg>stale</svg>\n');
     assert.deepEqual(generate(dir, {check: true}), {stale: true, count: 4});
 
-    // Invalid icon name, invalid symbol, duplicate name, and invalid geometry alias guards
+    // Invalid icon name, reserved name, invalid symbol, duplicate name, duplicate symbol, invalid geometry alias, and invalid alias guards
     for (const badCatalog of [
       {...sampleCatalog, icons: [{...sampleCatalog.icons[0], name: 'BadName'}]},
+      {...sampleCatalog, icons: [{...sampleCatalog.icons[0], name: 'index'}]},
+      {...sampleCatalog, icons: [{...sampleCatalog.icons[0], name: 'create-icon'}]},
+      {...sampleCatalog, icons: [{...sampleCatalog.icons[0], name: 'source'}]},
       {...sampleCatalog, icons: [{...sampleCatalog.icons[0], symbol: 'badSymbol'}]},
       {...sampleCatalog, icons: [sampleCatalog.icons[0], sampleCatalog.icons[0]]},
+      {...sampleCatalog, icons: [sampleCatalog.icons[0], {...sampleCatalog.icons[1], symbol: sampleCatalog.icons[0].symbol}]},
     ]) {
       writeFileSync(join(dir, 'catalog.json'), JSON.stringify(badCatalog));
       assert.throws(() => generate(dir), /Invalid or repeated icon/);
@@ -152,15 +174,48 @@ test('generate produces definitions, react, native, svg, aliases, checks stalene
 
     for (const badAlias of [
       {...sampleCatalog.icons[2], aliasOf: 'missing-icon'},
+      {...sampleCatalog.icons[2], aliasOf: sampleCatalog.icons[2].name},
+      {...sampleCatalog.icons[2], aliasOf: 'plain-alias', nodes: sampleCatalog.icons[0].nodes, strokeWidth: undefined},
       {...sampleCatalog.icons[2], nodes: [['path', {d: 'M0 0 L1 1'}]]},
       {...sampleCatalog.icons[2], strokeWidth: 2},
     ]) {
       writeFileSync(join(dir, 'catalog.json'), JSON.stringify({
         ...sampleCatalog,
-        icons: [sampleCatalog.icons[0], sampleCatalog.icons[1], badAlias],
+        icons: [sampleCatalog.icons[0], sampleCatalog.icons[1], sampleCatalog.icons[3], badAlias],
       }));
       assert.throws(() => generate(dir), /Invalid geometry alias/);
     }
+
+    for (const badAliases of [
+      {'Evil; process.exit(1)//': 'SampleIcon'},
+      {GoodAlias: 'badTarget'},
+      {GoodAlias: 'MissingSymbol'},
+      {SampleIcon: 'SampleIcon'},
+    ]) {
+      writeFileSync(join(dir, 'catalog.json'), JSON.stringify({
+        ...sampleCatalog,
+        aliases: badAliases,
+      }));
+      assert.throws(() => generate(dir), /Invalid alias/);
+    }
+
+    // strokeWidth: 0 is preserved consistently in definitions, react component, and manifest
+    writeFileSync(join(dir, 'catalog.json'), JSON.stringify({
+      grid: 24,
+      strokeWidth: 2,
+      aliases: {},
+      icons: [{
+        name: 'zero-sw',
+        symbol: 'ZeroSw',
+        source: 'test@1.0.0',
+        strokeWidth: 0,
+        nodes: [['path', {d: 'M0 0h10'}]],
+      }],
+    }));
+    assert.deepEqual(generate(dir), {stale: false, count: 1});
+    assert.match(readFileSync(join(dir, 'src/definitions/zero-sw.ts'), 'utf8'), /"strokeWidth":0/);
+    assert.match(readFileSync(join(dir, 'src/react/zero-sw.ts'), 'utf8'), /, 0\);/);
+    assert.equal(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).icons[0].strokeWidth, 0);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

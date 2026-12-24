@@ -94,6 +94,23 @@ app.all("*", (_: Request, res: Response) => {
 
 app.use(Sentry.Handlers.errorHandler());
 
+app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    return next(err);
+  }
+  const status =
+    typeof err === "object" && err !== null && "status" in err && typeof (err as { status?: unknown }).status === "number"
+      ? (err as { status: number }).status
+      : 500;
+  if (status === 400) {
+    return res.status(400).type("text/plain").send("BAD REQUEST");
+  }
+  if (status === 413) {
+    return res.status(413).type("text/plain").send("PAYLOAD TOO LARGE");
+  }
+  return res.status(500).type("text/plain").send("ERROR");
+});
+
 const PORT = process.env.PORT || 3000;
 
 if (require.main === module) {

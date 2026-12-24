@@ -24,7 +24,20 @@ const MAX_DIRECTORY_INDEX_ENTRIES = 64;
 export const ALLOWED_RASTER_FORMATS = new Set<string>(["png", "jpeg", "webp", "gif"]);
 
 const SHARP_INPUT_OPTIONS = { limitInputPixels: MAX_INPUT_PIXELS };
-const SHARP_GIF_OPTIONS = { animated: true, limitInputPixels: MAX_INPUT_PIXELS, pages: MAX_ANIMATED_PAGES };
+
+const getGifSharpOptions = async (input: Buffer | string) => {
+  const metadata = await sharp(input, SHARP_INPUT_OPTIONS).metadata();
+  const totalPages = typeof metadata.pages === "number" && metadata.pages > 0 ? metadata.pages : 1;
+  const frameWidth = typeof metadata.width === "number" && metadata.width > 0 ? metadata.width : 1;
+  const frameHeight = typeof metadata.height === "number" && metadata.height > 0 ? metadata.height : 1;
+  const maxPagesByPixels = Math.floor(MAX_INPUT_PIXELS / (frameWidth * frameHeight));
+  const safePages = Math.max(1, Math.min(totalPages, MAX_ANIMATED_PAGES, maxPagesByPixels));
+  return {
+    animated: safePages > 1,
+    pages: safePages,
+    limitInputPixels: MAX_INPUT_PIXELS,
+  };
+};
 
 const POSITIVE_INT_PATTERN = /^[1-9]\d*$/;
 const NUMERIC_CHAIN_ID_PATTERN = /^(0|[1-9]\d*)$/;
@@ -99,8 +112,12 @@ const ALLOWED_ASSET_ROOTS = buildAllowedAssetRoots();
 type AssetDirectoryIndex = { root: string; stems: Map<string, string>; files: Set<string> };
 const assetDirectoryIndex = new Map<string, AssetDirectoryIndex>();
 const imageFormatCache = new WeakMap<Sharp, string>();
+const imageSourcePathCache = new WeakMap<Sharp, string>();
 
 const getAssetDirectoryIndex = (assetsRoot: string): AssetDirectoryIndex | null => {
+  if (typeof assetsRoot !== "string" || assetsRoot.length === 0) {
+    return null;
+  }
   const canonicalRoot = ALLOWED_ASSET_ROOTS.get(path.resolve(assetsRoot));
   if (!canonicalRoot || !canonicalRoot.startsWith(ASSETS_BASE_DIR + path.sep)) {
     return null;
@@ -191,10 +208,19 @@ const parseResizeParams = (searchParams: URLSearchParams): ResizeParams => {
 };
 
 const assertValidResizeParams = (params: ResizeParams): void => {
+  if (!params || typeof params !== "object") {
+    throw new InvalidResizeParamsError("Resize params must be an object");
+  }
   for (const dim of [params.width, params.height]) {
     if (dim !== undefined && (!Number.isInteger(dim) || dim < 1 || dim > MAX_RESIZE_DIMENSION)) {
       throw new InvalidResizeParamsError(`Resize dimension must be between 1 and ${MAX_RESIZE_DIMENSION}`);
     }
+  }
+  if (typeof params.fit !== "string" || !FIT_VALUES.has(params.fit)) {
+    throw new InvalidResizeParamsError("Invalid resize fit");
+  }
+  if (typeof params.format !== "string" || !FORMAT_VALUES.has(params.format)) {
+    throw new InvalidResizeParamsError("Invalid resize format");
   }
 };
 
@@ -208,7 +234,7 @@ export const resizeImageBuffer = async (params: ResizeParams, buffer: Buffer) =>
   const { width, height, fit, format } = params;
   const isGIF = buffer.subarray(0, 3).toString("ascii") === "GIF";
   const sharpTransforms = isGIF
-    ? sharp(buffer, SHARP_GIF_OPTIONS)
+    ? sharp(buffer, await getGifSharpOptions(buffer))
         .resize({
           width,
           height,
@@ -246,14 +272,18 @@ export const resizeImage = async (params: ResizeParams, image: Sharp) => {
   const { width, height, fit, format } = params;
   const isGIF = (imageFormatCache.get(image) ?? (await image.metadata()).format) === "gif";
   const sharpTransforms = isGIF
-    ? sharp(await image.toBuffer(), SHARP_GIF_OPTIONS)
-        .resize({
-          width,
-          height,
-          fit,
-          withoutEnlargement: true,
-        })
-        .gif({ dither: 0 })
+    ? await (async () => {
+        const gifSource = imageSourcePathCache.get(image) ?? (await image.toBuffer());
+        const gifOptions = await getGifSharpOptions(gifSource);
+        return sharp(gifSource, gifOptions)
+          .resize({
+            width,
+            height,
+            fit,
+            withoutEnlargement: true,
+          })
+          .gif({ dither: 0 });
+      })()
     : format === "png"
     ? image
         .resize({
@@ -516,7 +546,7 @@ export function getSrcPath(src: string, assetsRoot: string): string | null {
 export const getRemoteImageBuffer = async (src: string): Promise<{ buffer: Buffer; format: string } | null> => {
   try {
     const parsed = parseSafeRemoteUrl(src);
-    const hostname = parsed.hostname.toLowerCase();
+    const hostname = parsed.hostname.toLowerCase().replace(/\.+$/, "");
     if (blacklistedDomains.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))) {
       return null;
     }
@@ -557,6 +587,7 @@ export const getImage = async (src: string, assetsRoot?: string) => {
     const image = sharp(srcPath, SHARP_INPUT_OPTIONS);
     const metadata = await image.metadata();
     if (metadata.format) imageFormatCache.set(image, metadata.format);
+    imageSourcePathCache.set(image, srcPath);
     return image;
   } catch (error) {
     console.error("[error] [getImage]", error);

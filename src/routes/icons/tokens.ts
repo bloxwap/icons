@@ -88,6 +88,27 @@ const blacklistedTokens = new Set(["0x2338a5d62E9A766289934e8d2e83a443e8065b83"]
 let tokenListMemoryCache: { value: TokenList; expiresAt: number } | null = null;
 let tokenListInFlight: Promise<TokenList> | null = null;
 
+const getOwn = <T>(record: Record<string | number, T> | null | undefined, key: string | number): T | undefined => {
+  if (!record || typeof record !== "object") return undefined;
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isValidTokenList = (value: unknown): value is TokenList => {
+  if (!isPlainObject(value) || !isPlainObject(value.tokens)) {
+    return false;
+  }
+  if (value.gecko !== undefined && !isPlainObject(value.gecko)) {
+    return false;
+  }
+  if (value.geckoPlatforms !== undefined && !isPlainObject(value.geckoPlatforms)) {
+    return false;
+  }
+  return true;
+};
+
 const getTokenList = async (): Promise<TokenList> => {
   const now = Date.now();
   if (tokenListMemoryCache && tokenListMemoryCache.expiresAt > now) {
@@ -101,9 +122,15 @@ const getTokenList = async (): Promise<TokenList> => {
     const ttlSeconds = ttlForEveryIntervalOf(3600);
     const tokenListCache = await getCache(TOKEN_LIST_CACHE_KEY);
     if (tokenListCache) {
-      const parsed = JSON.parse(tokenListCache.Body.toString()) as TokenList;
-      tokenListMemoryCache = { value: parsed, expiresAt: Date.now() + ttlSeconds * 1000 };
-      return parsed;
+      try {
+        const parsed: unknown = JSON.parse(tokenListCache.Body.toString());
+        if (isValidTokenList(parsed)) {
+          tokenListMemoryCache = { value: parsed, expiresAt: Date.now() + ttlSeconds * 1000 };
+          return parsed;
+        }
+      } catch (error) {
+        console.error("[error] [getTokenList] invalid cached token list", error);
+      }
     }
 
     const tokenList = await compileTokenList();
@@ -137,9 +164,16 @@ const getGeckoLogoList = async (): Promise<Record<string, string>> => {
     const ttlSeconds = ttlForEveryIntervalOf(3600);
     const geckoLogoListCache = await getCache(GECKO_LOGO_LIST_CACHE_KEY);
     if (geckoLogoListCache) {
-      const parsed = JSON.parse(geckoLogoListCache.Body.toString()) as Record<string, string>;
-      geckoLogoListMemoryCache = { value: parsed, expiresAt: Date.now() + ttlSeconds * 1000 };
-      return parsed;
+      try {
+        const parsed: unknown = JSON.parse(geckoLogoListCache.Body.toString());
+        if (isPlainObject(parsed)) {
+          const valid = parsed as Record<string, string>;
+          geckoLogoListMemoryCache = { value: valid, expiresAt: Date.now() + ttlSeconds * 1000 };
+          return valid;
+        }
+      } catch (error) {
+        console.error("[error] [getGeckoLogoList] invalid cached gecko logo list", error);
+      }
     }
 
     const geckoLogoList = await compileGeckoLogoList();
@@ -247,8 +281,11 @@ const resolveChainTokenIcon = async (chainId: string, tokenAddress: string, toke
     } satisfies ResolvedTokenIcon;
   }
 
-  const tokens = tokenList.tokens[Number(chainId)];
-  const imgUrl = tokens ? tokens[tokenAddress] ?? tokens[normalizedTokenAddress] : null;
+  const tokens = getOwn(tokenList.tokens, Number(chainId));
+  const candidateUrl = tokens
+    ? getOwn(tokens, tokenAddress) ?? getOwn(tokens, normalizedTokenAddress)
+    : undefined;
+  const imgUrl = typeof candidateUrl === "string" ? candidateUrl : null;
   const remote = imgUrl ? await getRemoteImageBuffer(imgUrl) : null;
   if (!imgUrl || !remote) {
     return null;
@@ -268,9 +305,20 @@ const resolveChainTokenIcon = async (chainId: string, tokenAddress: string, toke
 
 const resolveGeckoPlatformTokenIcon = async (geckoId: string) => {
   const tokenList = await getTokenList();
-  const platformTokens = tokenList.geckoPlatforms?.[geckoId] ?? [];
+  const rawPlatformTokens = getOwn(tokenList.geckoPlatforms, geckoId);
+  const platformTokens = Array.isArray(rawPlatformTokens) ? rawPlatformTokens : [];
 
   for (const platformToken of platformTokens) {
+    if (
+      !platformToken ||
+      typeof platformToken !== "object" ||
+      !Number.isInteger(platformToken.chainId) ||
+      platformToken.chainId < 0 ||
+      typeof platformToken.tokenAddress !== "string" ||
+      !isSafePathSegment(platformToken.tokenAddress)
+    ) {
+      continue;
+    }
     const icon = await resolveChainTokenIcon(String(platformToken.chainId), platformToken.tokenAddress, tokenList);
     if (icon) {
       return icon;
@@ -318,6 +366,9 @@ const sendImage = (res: Response, contentType: string, payload: Buffer) =>
     .send(payload);
 
 const serveGeckoTokenIcon = async (req: Request, res: Response, rawGeckoId: string) => {
+  if (typeof rawGeckoId !== "string") {
+    return sendBadRequest(res);
+  }
   const geckoId = normalizeGeckoId(rawGeckoId);
   if (!geckoIdPattern.test(geckoId) || !isSafePathSegment(geckoId)) {
     return sendBadRequest(res);
@@ -343,8 +394,8 @@ const serveGeckoTokenIcon = async (req: Request, res: Response, rawGeckoId: stri
   }
 
   const tokenList = await getTokenList();
-  const platformTokens = tokenList.geckoPlatforms?.[geckoId];
-  if (platformTokens && platformTokens.length > 0) {
+  const platformTokens = getOwn(tokenList.geckoPlatforms, geckoId);
+  if (Array.isArray(platformTokens) && platformTokens.length > 0) {
     const platformCacheKey = `platform:${cacheKey}`;
     const cachedPlatform = await getCache(platformCacheKey);
     if (cachedPlatform) {
@@ -375,7 +426,8 @@ const serveGeckoTokenIcon = async (req: Request, res: Response, rawGeckoId: stri
   }
 
   const geckoLogoList = await getGeckoLogoList();
-  const imgUrl = geckoLogoList[geckoId];
+  const candidateUrl = getOwn(geckoLogoList, geckoId);
+  const imgUrl = typeof candidateUrl === "string" ? candidateUrl : null;
   const remote = imgUrl ? await getRemoteImageBuffer(imgUrl) : null;
   if (!imgUrl || !remote) {
     return sendNotFound(res, MAX_AGE_10_MINUTES);
@@ -460,8 +512,8 @@ export default async (req: Request, res: Response) => {
       }
 
       const tokenList = await getTokenList();
-      const platformTokens = tokenList.geckoPlatforms?.[geckoId];
-      if (platformTokens && platformTokens.length > 0) {
+      const platformTokens = getOwn(tokenList.geckoPlatforms, geckoId);
+      if (Array.isArray(platformTokens) && platformTokens.length > 0) {
         const platformCacheKey = `platform:${cacheKey}`;
         const cachedPlatform = await getCache(platformCacheKey);
         if (cachedPlatform) {
@@ -487,9 +539,10 @@ export default async (req: Request, res: Response) => {
     let _contentType: string;
     let _payload: Buffer;
 
-    if (normalizedTokenAddress === "0x0000000000000000000000000000000000000000" && chainIconUrls[Number(chainId)]) {
+    const chainIconName = getOwn(chainIconUrls, Number(chainId));
+    if (normalizedTokenAddress === "0x0000000000000000000000000000000000000000" && chainIconName) {
       // if tokenAddress is 0x0, return chain icon
-      const image = await getImage(chainIconUrls[Number(chainId)], "assets/agg_icons");
+      const image = await getImage(chainIconName, "assets/agg_icons");
       if (!image) {
         return sendNotFound(res);
       }
@@ -508,7 +561,8 @@ export default async (req: Request, res: Response) => {
       } else {
         // if we don't have the HD token image, will need to fetch it using the url from token-list
         // first we need to get the token list
-        const geckoImgUrl = chainId === "0" ? (await getGeckoLogoList())[normalizedTokenAddress] : null;
+        const rawGeckoImgUrl = chainId === "0" ? getOwn(await getGeckoLogoList(), normalizedTokenAddress) : undefined;
+        const geckoImgUrl = typeof rawGeckoImgUrl === "string" ? rawGeckoImgUrl : null;
         if (geckoImgUrl) {
           const rawCacheKey = `${GECKO_TOKEN_S3_PREFIX}/${normalizedTokenAddress}`;
           const rawGeckoBuffer = await getFileFromS3OrCacheBuffer(rawCacheKey);
@@ -533,8 +587,11 @@ export default async (req: Request, res: Response) => {
         const tokenList = await getTokenList();
 
         // now we have the token list, fetch the actual token image
-        const tokens = tokenList.tokens[Number(chainId)];
-        const imgUrl = tokens ? tokens[tokenAddress] ?? tokens[normalizedTokenAddress] : null;
+        const tokens = getOwn(tokenList.tokens, Number(chainId));
+        const candidateUrl = tokens
+          ? getOwn(tokens, tokenAddress) ?? getOwn(tokens, normalizedTokenAddress)
+          : undefined;
+        const imgUrl = typeof candidateUrl === "string" ? candidateUrl : null;
         const remote = imgUrl ? await getRemoteImageBuffer(imgUrl) : null;
         if (!imgUrl || !remote) {
           return sendNotFound(res);

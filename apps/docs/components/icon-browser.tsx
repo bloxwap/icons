@@ -87,7 +87,7 @@ export function IconBrowser({
   }, [icons]);
 
   const selected = iconsByName.get(selectedName) ?? icons[0];
-  const activeStroke = stroke ?? selected.strokeWidth;
+  const activeStroke = stroke ?? selected?.strokeWidth ?? 2;
 
   const filtered = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -102,6 +102,7 @@ export function IconBrowser({
   }, [searchableIcons, query, category, collection]);
 
   const { svg, downloadHref } = useMemo(() => {
+    if (!selected) return { svg: '', downloadHref: '' };
     const markup = toSvg(selected, { color, strokeWidth: activeStroke }).replace(
       'width="24" height="24"',
       `width="${size}" height="${size}"`,
@@ -111,13 +112,6 @@ export function IconBrowser({
       downloadHref: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`,
     };
   }, [selected, color, activeStroke, size]);
-
-  const code =
-    format === 'SVG'
-      ? svg
-      : `import { ${selected.symbol} } from '@bloxwap/icons/${format === 'React' ? 'react' : 'native'}/${selected.name}';\n\n<${selected.symbol}\n  size={${size}}\n  color="${color}"\n  strokeWidth={${activeStroke}}\n/>`;
-
-  const sourceUrl = `${repoBaseUrls[selected.sourceRepo]}/${selected.sourcePath}`;
 
   useEffect(() => {
     const name = pendingFocusName.current;
@@ -134,6 +128,23 @@ export function IconBrowser({
       inspector.current?.focus({ preventScroll: true });
     }
   }, []);
+
+  if (!selected) {
+    return (
+      <div className="icon-browser">
+        <div className="empty-state">
+          <h3>No icons available</h3>
+        </div>
+      </div>
+    );
+  }
+
+  const code =
+    format === 'SVG'
+      ? svg
+      : `import { ${selected.symbol} } from '@bloxwap/icons/${format === 'React' ? 'react' : 'native'}/${selected.name}';\n\n<${selected.symbol}\n  size={${size}}\n  color="${color}"\n  strokeWidth={${activeStroke}}\n/>`;
+
+  const sourceUrl = `${repoBaseUrls[selected.sourceRepo]}/${selected.sourcePath}`;
 
   function reset() {
     setQuery('');

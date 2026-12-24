@@ -124,6 +124,17 @@ test('serialization preserves paint, escapes all XML attribute entities, and rej
     assert.throws(() => toDataUri(check, {strokeLinecap: bad}), RangeError);
     assert.throws(() => toDataUri(check, {strokeLinejoin: bad}), RangeError);
   }
+
+  // Lone UTF-16 surrogates are sanitized to U+FFFD while valid surrogate pairs are preserved
+  const withSurrogates = toSvg(check, {color: '\uD800\uD83D\uDD25\uDC00'});
+  assert.match(withSurrogates, /color="\uFFFD🔥\uFFFD"/);
+  assert.equal(decodeURIComponent(toDataUri(check, {color: '\uD800'}).split(',')[1]), toSvg(check, {color: '\uD800'}));
+  assert.equal(decodeNativeSvg(iconSource(check, {color: '\uD800'}).uri), toSvg(check, {color: '\uD800'}));
+
+  // Non-string runtime paint values are coerced & escaped safely without throwing TypeError
+  const coerced = toSvg(check, {color: {toString: () => '<x>'}, fill: null});
+  assert.match(coerced, /color="&lt;x&gt;" fill="none" stroke="&lt;x&gt;"/);
+  assert.match(toSvg(check, {color: null}), /color="currentColor"/);
 });
 
 test('native sources encode ASCII and non-ASCII SVG via btoa and portable base64 fallback', () => {
@@ -172,10 +183,13 @@ test('native sources reuse MRU and non-MRU LRU entries and evict oldest after 25
   for (let i = 0; i < 256; i++) iconSource(check, {color: `rgb(${i % 256},${Math.floor(i / 256)},2)`});
   assert.notEqual(first, iconSource(check, {color: '#ff0000', strokeWidth: 2}));
 
-  // Direct positional helper covers default and custom strokeLinecap/strokeLinejoin
+  // Direct positional helper covers default, custom caps/joins, and non-string/null paint coercion
   const customCaps = resolveIconSource(check, '#000000', 'none', 2, 'butt', 'miter');
   assert.match(decodeNativeSvg(customCaps.uri), /stroke-linecap="butt" stroke-linejoin="miter"/);
   assert.equal(resolveIconSource(check, '#000000', 'none', 2, 'round', 'round'), iconSource(check));
+  assert.equal(resolveIconSource(check, null, null, 2, 'round', 'round'), iconSource(check));
+  const coercedSource = resolveIconSource(check, {toString: () => '#123'}, {toString: () => '#456'}, 2, 'round', 'round');
+  assert.match(decodeNativeSvg(coercedSource.uri), /color="#123" fill="#456"/);
 });
 
 test('default native sources survive full-catalog rerenders and custom paint churn', async () => {
@@ -245,14 +259,24 @@ test('native icons produce one image view with full tint, fill, dimension, style
   assert.equal(named.props.testID, 'saved');
   assert.match(decodeNativeSvg(named.props.source.uri), /stroke-width="4"/);
 
-  // Invalid dimensions return null
+  // Invalid dimensions or overflowing/invalid resolved strokeWidth return null
   for (const invalid of [
     {size: 0}, {size: -4}, {size: NaN}, {size: Infinity},
     {width: 24, height: 0}, {width: 0, height: 24},
     {width: 24, height: -1}, {width: 24, height: NaN}, {width: 24, height: Infinity},
+    {size: 1e-308, absoluteStrokeWidth: true},
+    {strokeWidth: -1}, {strokeWidth: NaN},
   ]) {
     assert.equal(native.Check(invalid), null, JSON.stringify(invalid));
   }
+
+  // Lone UTF-16 surrogates and null color/fill do not crash native rendering
+  const surrogateFilled = native.Check({color: '#000000', fill: '\uD800'});
+  assert.match(decodeNativeSvg(surrogateFilled.props.source.uri), /fill="\uFFFD"/);
+  const nullPaint = native.Check({color: null, fill: '#ff0000'});
+  assert.match(decodeNativeSvg(nullPaint.props.source.uri), /color="#000000" fill="#ff0000"/);
+  const bothNullPaint = native.Check({color: null, fill: null});
+  assert.equal(bothNullPaint.props.tintColor, '#000000');
 
   // Tinted vector reuse across color & size changes
   const dark = native.ProFib({color: '#ffffff'});

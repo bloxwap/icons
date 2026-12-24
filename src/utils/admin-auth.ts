@@ -1,9 +1,14 @@
 import crypto from "crypto";
 
-export const sanitizeLogValue = (value: unknown): string =>
-  String(value ?? "")
-    .replace(/[\r\n\x00-\x1f\x7f]/g, " ")
-    .slice(0, 512);
+export const sanitizeLogValue = (value: unknown): string => {
+  let text: string;
+  try {
+    text = String(value ?? "");
+  } catch {
+    text = "[unstringifiable]";
+  }
+  return text.replace(/[\r\n\x00-\x1f\x7f]/g, " ").slice(0, 512);
+};
 
 const getConfiguredAdminSecret = (): string | null => {
   const secret = process.env.ADMIN_AUTH;

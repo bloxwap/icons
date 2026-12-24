@@ -15,6 +15,19 @@ import { ALLOWED_RASTER_FORMATS, MAX_INPUT_PIXELS } from "../../utils/image-resi
 const TOKEN_IMAGE_FETCH_TIMEOUT_MS = 8000;
 const FETCH_CONCURRENCY = 8;
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isValidTokenList = (value: unknown): value is TokenList => {
+  if (!isPlainObject(value) || !isPlainObject(value.tokens)) {
+    return false;
+  }
+  if (value.gecko !== undefined && !isPlainObject(value.gecko)) {
+    return false;
+  }
+  return true;
+};
+
 export default async (req: Request, res: Response) => {
   const authorization = req?.headers?.authorization;
   const auth = verifyAdminAuthorization(authorization);
@@ -23,30 +36,36 @@ export default async (req: Request, res: Response) => {
   }
 
   try {
-    let tokenList: TokenList;
+    let tokenList: TokenList | null = null;
     const cached = await getCache(TOKEN_LIST_CACHE_KEY);
     if (cached) {
-      const { Body } = cached;
-      tokenList = JSON.parse(Body.toString("utf-8"));
-    } else {
+      try {
+        const parsed: unknown = JSON.parse(cached.Body.toString("utf-8"));
+        if (isValidTokenList(parsed)) {
+          tokenList = parsed;
+        }
+      } catch (error) {
+        console.error("[error] [fetch-and-store-tokens] invalid cached token list", error);
+      }
+    }
+    if (!tokenList) {
       tokenList = await compileTokenList();
     }
 
     const tasks: Array<{ key: string; imgUrl: string }> = [];
 
-    for (const chain in tokenList.tokens) {
-      for (const token in tokenList.tokens[chain]) {
-        const imgUrl = tokenList.tokens[chain][token];
-        if (isAllowedCoinGeckoUrl(imgUrl)) {
+    for (const [chain, chainTokens] of Object.entries(tokenList.tokens)) {
+      if (!isPlainObject(chainTokens)) continue;
+      for (const [token, imgUrl] of Object.entries(chainTokens)) {
+        if (typeof imgUrl === "string" && isAllowedCoinGeckoUrl(imgUrl)) {
           tasks.push({ key: `token/${chain}/${token}`, imgUrl });
         }
       }
     }
 
-    const geckoTokens = tokenList.gecko ?? {};
-    for (const geckoId in geckoTokens) {
-      const imgUrl = geckoTokens[geckoId];
-      if (isAllowedCoinGeckoUrl(imgUrl)) {
+    const geckoTokens = isPlainObject(tokenList.gecko) ? tokenList.gecko : {};
+    for (const [geckoId, imgUrl] of Object.entries(geckoTokens)) {
+      if (typeof imgUrl === "string" && isAllowedCoinGeckoUrl(imgUrl)) {
         tasks.push({ key: `token/gecko/${geckoId}`, imgUrl });
       }
     }
@@ -71,7 +90,7 @@ export default async (req: Request, res: Response) => {
     return res.status(200).send("success");
   } catch (error: unknown) {
     console.error("[error] [fetch-and-store-tokens]", error);
-    return res.status(500).json({ error: error instanceof Error ? error.message : String(error) });
+    return res.status(500).json({ error: "INTERNAL_ERROR" });
   }
 };
 
@@ -83,23 +102,27 @@ const fetchAndSaveTokenImage = async (key: string, imgUrl: string) => {
     return;
   }
 
-  const exists = await doesFileExistInS3(key);
-  if (exists) return;
+  try {
+    const exists = await doesFileExistInS3(key);
+    if (exists) return;
 
-  parsed.pathname = parsed.pathname.replace("/thumb/", "/large/");
-  const tokenImage = await fetchBufferWithTimeout(parsed.href, TOKEN_IMAGE_FETCH_TIMEOUT_MS, {
-    allowedHosts: COINGECKO_ALLOWED_HOSTS,
-  });
-
-  const format = await getValidatedRasterFormat(tokenImage);
-  if (format) {
-    await saveFileToS3AndCache({
-      Key: key,
-      Body: tokenImage.buffer,
-      ContentType: `image/${format}`,
+    parsed.pathname = parsed.pathname.replace("/thumb/", "/large/");
+    const tokenImage = await fetchBufferWithTimeout(parsed.href, TOKEN_IMAGE_FETCH_TIMEOUT_MS, {
+      allowedHosts: COINGECKO_ALLOWED_HOSTS,
     });
 
-    console.log("saved %s", sanitizeLogValue(parsed.href));
+    const format = await getValidatedRasterFormat(tokenImage);
+    if (format) {
+      await saveFileToS3AndCache({
+        Key: key,
+        Body: tokenImage.buffer,
+        ContentType: `image/${format}`,
+      });
+
+      console.log("saved %s", sanitizeLogValue(parsed.href));
+    }
+  } catch (error) {
+    console.error("[error] [fetch-and-store-tokens] failed %s", sanitizeLogValue(parsed.href), error);
   }
 };
 

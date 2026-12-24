@@ -113,7 +113,17 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
     "fe80::1%en0",
     "fec0::1",
     "ff02::1",
+    "::ffff:0:127.0.0.1",
+    "::ffff:0:169.254.169.254",
+    "64:ff9b:1::127.0.0.1",
+    "2001:2::1",
+    "2001:10::1",
+    "2001:20::1",
+    "3fff::1",
     "not-an-ip",
+    null,
+    undefined,
+    123,
   ]) {
     assert.equal(asyncTimeout.isPrivateOrReservedIp(blockedIp), true, `expected blocked: ${blockedIp}`);
   }
@@ -121,10 +131,28 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
     assert.equal(asyncTimeout.isPrivateOrReservedIp(publicIp), false, `expected public: ${publicIp}`);
   }
 
-  // CoinGecko URL strict parsing (blocks substring/userinfo/port/protocol bypasses)
+  // Trailing-dot hostnames and reserved IPv6 URLs are blocked by parseSafeRemoteUrl
+  for (const blockedUrl of [
+    "https://localhost./secret",
+    "https://foo.localhost./secret",
+    "https://foo.local./secret",
+    "https://metadata.google.internal./computeMetadata/v1/",
+    "https://.../",
+    "https://[::ffff:0:127.0.0.1]/",
+    "https://[64:ff9b:1::127.0.0.1]/",
+    "https://[2001:2::1]/",
+    "https://[2001:10::1]/",
+    "https://[2001:20::1]/",
+    "https://[3fff::1]/",
+  ]) {
+    assert.throws(() => asyncTimeout.parseSafeRemoteUrl(blockedUrl), /Blocked/, `expected blocked URL: ${blockedUrl}`);
+  }
+
+  // CoinGecko URL strict parsing (blocks substring/userinfo/port/protocol/trailing-dot bypasses)
   assert.equal(asyncTimeout.isAllowedCoinGeckoUrl("https://assets.coingecko.com/coins/images/1/large/btc.png"), true);
   for (const badUrl of [
     "http://assets.coingecko.com/x.png",
+    "https://assets.coingecko.com./x.png",
     "https://assets.coingecko.com.attacker.com/x.png",
     "https://assets.coingecko.com@169.254.169.254/latest/meta-data/",
     "https://assets.coingecko.com:8443/x.png",
@@ -186,6 +214,59 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       asyncTimeout.fetchJsonWithTimeout("https://example.com/fail", 50, { lookup: publicLookup }),
       /Request failed with 503/,
     );
+
+    // JSON response enforces maxBytes across json-only, text-only, and arrayBuffer mocks
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      url: "https://example.com/huge.json",
+      headers: new Headers({ "content-length": "999999" }),
+      json: async () => ({ big: "x".repeat(500) }),
+    });
+    await assert.rejects(
+      asyncTimeout.fetchJsonWithTimeout("https://example.com/huge.json", 50, { lookup: publicLookup, maxBytes: 10 }),
+      /maximum allowed size/,
+    );
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      url: "https://example.com/huge-no-cl.json",
+      headers: new Headers(),
+      json: async () => ({ big: "x".repeat(500) }),
+    });
+    await assert.rejects(
+      asyncTimeout.fetchJsonWithTimeout("https://example.com/huge-no-cl.json", 50, { lookup: publicLookup, maxBytes: 10 }),
+      /maximum allowed size/,
+    );
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      url: "https://example.com/text.json",
+      headers: new Headers(),
+      text: async () => '{"ok":true}',
+    });
+    assert.deepEqual(
+      await asyncTimeout.fetchJsonWithTimeout("https://example.com/text.json", 50, { lookup: publicLookup, maxBytes: 64 }),
+      { ok: true },
+    );
+    await assert.rejects(
+      asyncTimeout.fetchJsonWithTimeout("https://example.com/text.json", 50, { lookup: publicLookup, maxBytes: 5 }),
+      /maximum allowed size/,
+    );
+
+    // Invalid maxBytes values are rejected with RangeError
+    for (const badMax of [Number.NaN, 0, -5, Number.POSITIVE_INFINITY]) {
+      await assert.rejects(
+        asyncTimeout.fetchJsonWithTimeout("https://example.com/data.json", 50, { lookup: publicLookup, maxBytes: badMax }),
+        RangeError,
+      );
+      await assert.rejects(
+        asyncTimeout.fetchBufferWithTimeout("https://example.com/img.png", 50, { lookup: publicLookup, maxBytes: badMax }),
+        RangeError,
+      );
+    }
 
     // Abort timeout triggers AbortController.abort() in fetchJsonWithTimeout
     let jsonAborted = false;
@@ -434,6 +515,32 @@ test("root and purge routes enforce auth, validate input, purge caches, and repo
       assert.equal(res.statusCode, 400);
       assert.equal(res.body, "MISSING URL");
     }
+
+    // Non-string, empty-string, null-prototype, or oversized (>30) urls are rejected with 400 without calling Cloudflare
+    let cfCalledForBad = false;
+    purgeCloudflareCacheMock = async () => {
+      cfCalledForBad = true;
+      return true;
+    };
+    for (const badUrls of [
+      [null, 123, {}],
+      [Object.create(null)],
+      [""],
+      ["   "],
+      Array.from({ length: 31 }, (_, i) => `https://icons.llamao.fi/${i}`),
+    ]) {
+      const res = mockRes();
+      await purgeRoute({ headers: authHeaders, body: { urls: badUrls } }, res);
+      assert.equal(res.statusCode, 400);
+      assert.equal(res.body, "BAD REQUEST");
+    }
+    assert.equal(cfCalledForBad, false);
+
+    // sanitizeLogValue safely handles null-prototype objects and throwing toString()
+    const { sanitizeLogValue } = require(path.join(distRoot, "utils", "admin-auth.js"));
+    assert.equal(sanitizeLogValue(Object.create(null)), "[unstringifiable]");
+    assert.equal(sanitizeLogValue({ toString: null, valueOf: null }), "[unstringifiable]");
+    assert.equal(sanitizeLogValue({ toString() { throw new Error("boom"); } }), "[unstringifiable]");
 
     // Success (with a null cache key filtered out)
     const deletedKeys = [];

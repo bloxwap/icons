@@ -33,15 +33,18 @@ export function createIcon(definition: IconDefinition): IconComponent {
     strokeWidth = defaultStroke, strokeLinecap = 'round', strokeLinejoin = 'round', absoluteStrokeWidth = false,
     style, accessibilityLabel, accessible = !!accessibilityLabel, ...props}: IconProps) {
     if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) return null;
+    const resolvedColor = color ?? '#000000';
+    const resolvedFill = fill ?? 'none';
     // Native tint respects the host's React Native color space (including iOS P3).
     // On iOS Expo rasterizes tinted SVGs at the view size; the source stays vector.
     // Explicit two-color fills use SVG paint instead.
-    const tinted = fill === 'none' || fill === 'currentColor' || fill === color;
+    const tinted = resolvedFill === 'none' || resolvedFill === 'currentColor' || resolvedFill === resolvedColor;
     const resolvedStroke = absoluteStrokeWidth ? strokeWidth * 24 / Math.min(width, height) : strokeWidth;
+    if (!Number.isFinite(resolvedStroke) || resolvedStroke < 0) return null;
     const source = resolveIconSource(
       definition,
-      tinted ? '#000000' : color,
-      tinted && fill !== 'none' ? '#000000' : fill,
+      tinted ? '#000000' : resolvedColor,
+      tinted && resolvedFill !== 'none' ? '#000000' : resolvedFill,
       resolvedStroke,
       strokeLinecap,
       strokeLinejoin,
@@ -51,7 +54,7 @@ export function createIcon(definition: IconDefinition): IconComponent {
       accessible, accessibilityLabel, accessibilityRole: accessible ? 'image' : undefined,
       accessibilityElementsHidden: !accessible, importantForAccessibility: accessible ? 'yes' : 'no-hide-descendants',
       pointerEvents: 'none', cachePolicy: 'memory', transition: 0, contentFit: 'contain',
-      ...props, source, tintColor: tinted ? color : undefined,
+      ...props, source, tintColor: tinted ? resolvedColor : undefined,
       style: style === undefined ? layoutStyle : [layoutStyle, style],
     });
   }

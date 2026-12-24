@@ -45,4 +45,28 @@ test('invalid versions cannot become release filenames or workflow outputs', () 
   for (const version of ['01.1.0', '0.1.1-01', '0.1.1+build', '../other', '0.1.1\n', '0.1.1\ndist_tag=latest']) {
     assert.throws(() => validateRelease({...pkg, version}, 'tag', `icons-v${version}`));
   }
+  // Valid prerelease identifiers with alphanumeric leading zeros or hyphens remain accepted
+  assert.equal(validateRelease({...pkg, version: '1.0.0-01a'}, 'tag', 'icons-v1.0.0-01a').dist_tag, 'next');
+  assert.equal(validateRelease({...pkg, version: '1.0.0-0'}, 'tag', 'icons-v1.0.0-0').dist_tag, 'next');
+  assert.equal(validateRelease({...pkg, version: '1.0.0--'}, 'tag', 'icons-v1.0.0--').dist_tag, 'next');
+});
+
+test('validateRelease rejects null/non-object pkg cleanly and resists ReDoS on long prerelease strings', () => {
+  for (const badPkg of [null, undefined, 'not-an-object']) {
+    assert.throws(
+      () => validateRelease(badPkg, 'tag', 'icons-v1.0.0'),
+      err => !(err instanceof TypeError) && /@bloxwap\/icons/.test(err.message),
+    );
+  }
+  for (const ch of ['a', '1']) {
+    const version = `1.0.0-${ch.repeat(10000)}!`;
+    const start = performance.now();
+    assert.throws(() => validateRelease({...pkg, version}, 'tag', `icons-v${version}`), /semantic version/);
+    assert(performance.now() - start < 50, `validateRelease took too long on repeated '${ch}'`);
+  }
+  // Also test just under MAX_VERSION_LENGTH to ensure the regex itself is linear-time
+  const nearCap = `1.0.0-${'a'.repeat(240)}!`;
+  const startNear = performance.now();
+  assert.throws(() => validateRelease({...pkg, version: nearCap}, 'tag', `icons-v${nearCap}`), /semantic version/);
+  assert(performance.now() - startNear < 50);
 });
