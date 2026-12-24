@@ -1,7 +1,8 @@
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
-const root = resolve('out');
+import { fileURLToPath } from 'node:url';
+const root = fileURLToPath(new URL('../out', import.meta.url));
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
 const port = Number(process.env.PORT ?? 3918);
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.xml': 'application/xml', '.txt': 'text/plain' };

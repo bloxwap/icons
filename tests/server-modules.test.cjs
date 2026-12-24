@@ -74,12 +74,19 @@ function mockRes() {
   };
 }
 
-test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and SSRF/size protections", async () => {
-  assert.equal(await asyncTimeout.withTimeout(Promise.resolve("ok"), 50, "fast"), "ok");
-  await assert.rejects(
-    asyncTimeout.withTimeout(new Promise(() => {}), 5, "slow"),
-    err => err instanceof asyncTimeout.TimeoutError && err.name === "TimeoutError" && /slow timed out after 5ms/.test(err.message),
-  );
+test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and SSRF/size protections", async (t) => {
+  const TEST_TIMEOUT_MS = 5_000;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const origFetch = globalThis.fetch;
+  try {
+    assert.equal(await asyncTimeout.withTimeout(Promise.resolve("ok"), TEST_TIMEOUT_MS, "fast"), "ok");
+    const slowPromise = asyncTimeout.withTimeout(new Promise(() => {}), 5, "slow");
+    slowPromise.catch(() => {});
+    t.mock.timers.tick(5);
+    await assert.rejects(
+      slowPromise,
+      err => err instanceof asyncTimeout.TimeoutError && err.name === "TimeoutError" && /slow timed out after 5ms/.test(err.message),
+    );
 
   // IPv4 and IPv6 private/reserved SSRF range checks
   for (const blockedIp of [
@@ -172,8 +179,6 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
   const emptyLookup = async () => [];
 
   // Branch where timer callback never had a timeout handle cleared (covered naturally via sync throw/resolve)
-  const origFetch = globalThis.fetch;
-  try {
     globalThis.fetch = async (_url, { signal, redirect }) => {
       assert(signal instanceof AbortSignal);
       assert.equal(redirect, "error");
@@ -186,7 +191,7 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       };
     };
     assert.deepEqual(
-      await asyncTimeout.fetchJsonWithTimeout("https://example.com/data.json", 50, { lookup: publicLookup }),
+      await asyncTimeout.fetchJsonWithTimeout("https://example.com/data.json", TEST_TIMEOUT_MS, { lookup: publicLookup }),
       { hello: "world" },
     );
 
@@ -204,14 +209,14 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       }),
     });
     assert.deepEqual(
-      await asyncTimeout.fetchJsonWithTimeout("https://example.com/stream.json", 50, { lookup: publicLookup }),
+      await asyncTimeout.fetchJsonWithTimeout("https://example.com/stream.json", TEST_TIMEOUT_MS, { lookup: publicLookup }),
       { streamed: true },
     );
 
     // Non-ok JSON response
     globalThis.fetch = async () => ({ ok: false, status: 503 });
     await assert.rejects(
-      asyncTimeout.fetchJsonWithTimeout("https://example.com/fail", 50, { lookup: publicLookup }),
+      asyncTimeout.fetchJsonWithTimeout("https://example.com/fail", TEST_TIMEOUT_MS, { lookup: publicLookup }),
       /Request failed with 503/,
     );
 
@@ -224,7 +229,7 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       json: async () => ({ big: "x".repeat(500) }),
     });
     await assert.rejects(
-      asyncTimeout.fetchJsonWithTimeout("https://example.com/huge.json", 50, { lookup: publicLookup, maxBytes: 10 }),
+      asyncTimeout.fetchJsonWithTimeout("https://example.com/huge.json", TEST_TIMEOUT_MS, { lookup: publicLookup, maxBytes: 10 }),
       /maximum allowed size/,
     );
 
@@ -236,7 +241,7 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       json: async () => ({ big: "x".repeat(500) }),
     });
     await assert.rejects(
-      asyncTimeout.fetchJsonWithTimeout("https://example.com/huge-no-cl.json", 50, { lookup: publicLookup, maxBytes: 10 }),
+      asyncTimeout.fetchJsonWithTimeout("https://example.com/huge-no-cl.json", TEST_TIMEOUT_MS, { lookup: publicLookup, maxBytes: 10 }),
       /maximum allowed size/,
     );
 
@@ -248,38 +253,44 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       text: async () => '{"ok":true}',
     });
     assert.deepEqual(
-      await asyncTimeout.fetchJsonWithTimeout("https://example.com/text.json", 50, { lookup: publicLookup, maxBytes: 64 }),
+      await asyncTimeout.fetchJsonWithTimeout("https://example.com/text.json", TEST_TIMEOUT_MS, { lookup: publicLookup, maxBytes: 64 }),
       { ok: true },
     );
     await assert.rejects(
-      asyncTimeout.fetchJsonWithTimeout("https://example.com/text.json", 50, { lookup: publicLookup, maxBytes: 5 }),
+      asyncTimeout.fetchJsonWithTimeout("https://example.com/text.json", TEST_TIMEOUT_MS, { lookup: publicLookup, maxBytes: 5 }),
       /maximum allowed size/,
     );
 
     // Invalid maxBytes values are rejected with RangeError
     for (const badMax of [Number.NaN, 0, -5, Number.POSITIVE_INFINITY]) {
       await assert.rejects(
-        asyncTimeout.fetchJsonWithTimeout("https://example.com/data.json", 50, { lookup: publicLookup, maxBytes: badMax }),
+        asyncTimeout.fetchJsonWithTimeout("https://example.com/data.json", TEST_TIMEOUT_MS, { lookup: publicLookup, maxBytes: badMax }),
         RangeError,
       );
       await assert.rejects(
-        asyncTimeout.fetchBufferWithTimeout("https://example.com/img.png", 50, { lookup: publicLookup, maxBytes: badMax }),
+        asyncTimeout.fetchBufferWithTimeout("https://example.com/img.png", TEST_TIMEOUT_MS, { lookup: publicLookup, maxBytes: badMax }),
         RangeError,
       );
     }
 
     // Abort timeout triggers AbortController.abort() in fetchJsonWithTimeout
     let jsonAborted = false;
-    globalThis.fetch = (_url, { signal }) => new Promise((_resolve, reject) => {
-      signal.addEventListener("abort", () => {
-        jsonAborted = true;
-        reject(new Error("aborted"));
+    let onJsonFetchStarted;
+    const jsonFetchStarted = new Promise(resolve => { onJsonFetchStarted = resolve; });
+    globalThis.fetch = (_url, { signal }) => {
+      onJsonFetchStarted();
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          jsonAborted = true;
+          reject(new Error("aborted"));
+        });
       });
-    });
-    await assert.rejects(
-      asyncTimeout.fetchJsonWithTimeout("https://example.com/hang", 5, { lookup: publicLookup }),
-      /aborted/,
-    );
+    };
+    const hangJsonPromise = asyncTimeout.fetchJsonWithTimeout("https://example.com/hang", TEST_TIMEOUT_MS, { lookup: publicLookup });
+    hangJsonPromise.catch(() => {});
+    await jsonFetchStarted;
+    t.mock.timers.tick(TEST_TIMEOUT_MS);
+    await assert.rejects(hangJsonPromise, /aborted/);
     assert.equal(jsonAborted, true);
 
     // OK buffer response (arrayBuffer fallback)
@@ -293,7 +304,7 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
         arrayBuffer: async () => Uint8Array.from([1, 2, 3]).buffer,
       };
     };
-    const bufOk = await asyncTimeout.fetchBufferWithTimeout("https://example.com/img.png", 50, { lookup: publicLookup });
+    const bufOk = await asyncTimeout.fetchBufferWithTimeout("https://example.com/img.png", TEST_TIMEOUT_MS, { lookup: publicLookup });
     assert.equal(bufOk.ok, true);
     assert.equal(bufOk.status, 200);
     assert.equal(bufOk.contentType, "image/png");
@@ -301,16 +312,16 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
     assert.deepEqual(bufOk.buffer, Buffer.from([1, 2, 3]));
 
     // Public IP literal skips DNS lookup and succeeds
-    const ipBufOk = await asyncTimeout.fetchBufferWithTimeout("https://1.1.1.1/img.png", 50);
+    const ipBufOk = await asyncTimeout.fetchBufferWithTimeout("https://1.1.1.1/img.png", TEST_TIMEOUT_MS);
     assert.equal(ipBufOk.ok, true);
 
     // SSRF DNS rejection (private IP and empty DNS)
     await assert.rejects(
-      asyncTimeout.fetchBufferWithTimeout("https://evil.example/img.png", 50, { lookup: privateLookup }),
+      asyncTimeout.fetchBufferWithTimeout("https://evil.example/img.png", TEST_TIMEOUT_MS, { lookup: privateLookup }),
       /Blocked private or reserved IP/,
     );
     await assert.rejects(
-      asyncTimeout.fetchBufferWithTimeout("https://empty.example/img.png", 50, { lookup: emptyLookup }),
+      asyncTimeout.fetchBufferWithTimeout("https://empty.example/img.png", TEST_TIMEOUT_MS, { lookup: emptyLookup }),
       /no addresses/,
     );
 
@@ -323,7 +334,7 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       arrayBuffer: async () => new ArrayBuffer(0),
     });
     await assert.rejects(
-      asyncTimeout.fetchBufferWithTimeout("https://example.com/big.png", 50, { lookup: publicLookup, maxBytes: 16 }),
+      asyncTimeout.fetchBufferWithTimeout("https://example.com/big.png", TEST_TIMEOUT_MS, { lookup: publicLookup, maxBytes: 16 }),
       /maximum allowed size/,
     );
 
@@ -342,7 +353,7 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       }),
     });
     await assert.rejects(
-      asyncTimeout.fetchBufferWithTimeout("https://example.com/stream-big.png", 50, { lookup: publicLookup, maxBytes: 15 }),
+      asyncTimeout.fetchBufferWithTimeout("https://example.com/stream-big.png", TEST_TIMEOUT_MS, { lookup: publicLookup, maxBytes: 15 }),
       /maximum allowed size/,
     );
 
@@ -355,7 +366,7 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       arrayBuffer: async () => new Uint8Array(20).buffer,
     });
     await assert.rejects(
-      asyncTimeout.fetchBufferWithTimeout("https://example.com/ab-big.png", 50, { lookup: publicLookup, maxBytes: 15 }),
+      asyncTimeout.fetchBufferWithTimeout("https://example.com/ab-big.png", TEST_TIMEOUT_MS, { lookup: publicLookup, maxBytes: 15 }),
       /maximum allowed size/,
     );
 
@@ -366,30 +377,37 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       url: "https://example.com/missing.png",
       headers: new Headers(),
     });
-    const bufMiss = await asyncTimeout.fetchBufferWithTimeout("https://example.com/missing.png", 50, { lookup: publicLookup });
+    const bufMiss = await asyncTimeout.fetchBufferWithTimeout("https://example.com/missing.png", TEST_TIMEOUT_MS, { lookup: publicLookup });
     assert.equal(bufMiss.ok, false);
     assert.equal(bufMiss.status, 404);
     assert.equal(bufMiss.buffer.length, 0);
 
     // Abort timeout in fetchBufferWithTimeout
     let bufAborted = false;
-    globalThis.fetch = (_url, { signal }) => new Promise((_resolve, reject) => {
-      signal.addEventListener("abort", () => {
-        bufAborted = true;
-        reject(new Error("aborted"));
+    let onBufFetchStarted;
+    const bufFetchStarted = new Promise(resolve => { onBufFetchStarted = resolve; });
+    globalThis.fetch = (_url, { signal }) => {
+      onBufFetchStarted();
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          bufAborted = true;
+          reject(new Error("aborted"));
+        });
       });
-    });
-    await assert.rejects(
-      asyncTimeout.fetchBufferWithTimeout("https://example.com/hang.png", 5, { lookup: publicLookup }),
-      /aborted/,
-    );
+    };
+    const hangBufPromise = asyncTimeout.fetchBufferWithTimeout("https://example.com/hang.png", TEST_TIMEOUT_MS, { lookup: publicLookup });
+    hangBufPromise.catch(() => {});
+    await bufFetchStarted;
+    t.mock.timers.tick(TEST_TIMEOUT_MS);
+    await assert.rejects(hangBufPromise, /aborted/);
     assert.equal(bufAborted, true);
   } finally {
     globalThis.fetch = origFetch;
+    t.mock.timers.reset();
   }
 });
 
-test("s3-client handles head, put, get, delete, 404 variants, empty bodies, and errors", async () => {
+test("s3-client handles head, put, get, delete, 404 variants, empty bodies, and errors", async (t) => {
   const origError = console.error;
   console.error = () => {};
   try {
@@ -449,22 +467,30 @@ test("s3-client handles head, put, get, delete, 404 variants, empty bodies, and 
     assert.equal(await s3Client.deleteFileFromS3("k"), false);
 
     // Verify S3 abort timer callback executes when command times out
-    const origSetTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = (fn, _ms) => origSetTimeout(fn, 2);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     try {
       let aborted = false;
-      s3SendMock = (_cmd, { abortSignal }) => new Promise((_res, rej) => {
-        abortSignal.addEventListener("abort", () => {
-          aborted = true;
-          rej(new Error("s3 aborted"));
+      let onSendStarted;
+      const sendStarted = new Promise(resolve => { onSendStarted = resolve; });
+      s3SendMock = (_cmd, { abortSignal }) => {
+        onSendStarted();
+        return new Promise((_res, rej) => {
+          abortSignal.addEventListener("abort", () => {
+            aborted = true;
+            rej(new Error("s3 aborted"));
+          });
         });
-      });
-      assert.equal(await s3Client.deleteFileFromS3("k"), false);
+      };
+      const deletePromise = s3Client.deleteFileFromS3("k");
+      await sendStarted;
+      t.mock.timers.tick(3_000);
+      assert.equal(await deletePromise, false);
       assert.equal(aborted, true);
     } finally {
-      globalThis.setTimeout = origSetTimeout;
+      t.mock.timers.reset();
     }
   } finally {
+    s3SendMock = async () => ({});
     console.error = origError;
   }
 });

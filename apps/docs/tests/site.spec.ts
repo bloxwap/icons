@@ -1,5 +1,10 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import usage from '../../../packages/icons/usage.json' with { type: 'json' };
+
+async function expectNoHorizontalOverflow(page: Page) {
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}
 
 test('browse, customize, copy, and download the catalog', async ({ page, context }) => {
   const errors: string[] = [];
@@ -32,8 +37,8 @@ test('browse, customize, copy, and download the catalog', async ({ page, context
   await page.getByRole('button', { name: 'React Native', exact: true }).click();
   await expect(page.locator('.icon-code')).toContainText('@bloxwap/icons/native/wallet');
   await page.locator('.icon-inspector').getByRole('button', { name: 'Copy code', exact: true }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('@bloxwap/icons/native/wallet');
   await expect(page.locator('.icon-inspector .copy-status')).toHaveText('Copied');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('@bloxwap/icons/native/wallet');
   await page.getByRole('button', { name: 'SVG', exact: true }).click();
   await expect(page.locator('.icon-code')).toContainText('stroke="#00ff3f"');
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Download SVG' }).click()]);
@@ -77,13 +82,12 @@ test('documentation and static search work under the Pages prefix', async ({ pag
   await expect(page.getByRole('heading', { name: 'This icon is off the grid.' })).toBeVisible();
 });
 
-test('mobile layout, touch selection, and keyboard controls', async ({ page }) => {
+test('mobile layout, touch selection, and keyboard controls', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('./');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: 'test-results/mobile.png' });
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('mobile.png') });
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
   await page.getByRole('searchbox', { name: 'Search icons' }).fill('check');
@@ -96,21 +100,19 @@ test('mobile layout, touch selection, and keyboard controls', async ({ page }) =
   await page.getByRole('button', { name: 'Back to icons' }).click();
   await expect(tile).toBeInViewport();
   await expect(tile).toBeFocused();
-  await page.screenshot({ path: 'test-results/mobile-gallery.png' });
+  await page.screenshot({ path: testInfo.outputPath('mobile-gallery.png') });
   await page.goto('./docs/react/');
   await expect(page.getByRole('heading', { name: 'React', exact: true })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: 'test-results/mobile-docs.png', fullPage: true });
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('mobile-docs.png'), fullPage: true });
 });
 
-test('desktop visual capture and clipboard failure feedback', async ({ page }) => {
+test('desktop visual capture and clipboard failure feedback', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('./');
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('desktop.png'), fullPage: true });
   await page.evaluate(() => {
     Object.defineProperty(navigator.clipboard, 'writeText', { value: () => Promise.reject(new Error('Denied')) });
     document.execCommand = () => false;
@@ -126,7 +128,7 @@ test('desktop visual capture and clipboard failure feedback', async ({ page }) =
   await expect(page.locator('.page-nav > a')).toHaveCount(2);
   await expect(page.locator('.page-nav > a').first()).toHaveCSS('border-top-width', '0px');
   await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: 'test-results/desktop-docs.png', fullPage: true });
+  await page.screenshot({ path: testInfo.outputPath('desktop-docs.png'), fullPage: true });
 });
 
 test('Bloxwap and Pro chart collections match audited usage and preserve chart geometry', async ({ page }) => {
@@ -145,7 +147,7 @@ test('Bloxwap and Pro chart collections match audited usage and preserve chart g
   await page.getByRole('button', { name: 'SVG', exact: true }).click();
   await expect(page.locator('.icon-code')).toContainText('stroke-width="1.5"');
   await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expectNoHorizontalOverflow(page);
 });
 
 test('shared controls use Bloxwap fonts, accessible targets, and current install commands', async ({ page, context }) => {
@@ -182,36 +184,42 @@ test('shared controls use Bloxwap fonts, accessible targets, and current install
   await expect(npm).toHaveAttribute('aria-selected', 'true');
   const copyInstall = page.getByRole('button', { name: 'Copy install command' });
   await copyInstall.click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('npm install @bloxwap/icons');
+  await expect(copyInstall).toHaveAttribute('data-state', 'ok');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('npm install @bloxwap/icons');
   await page.getByRole('tab', { name: 'pnpm', exact: true }).click();
   await expect(copyInstall).toHaveAttribute('data-state', 'idle');
-  await page.getByRole('button', { name: 'Copy example code' }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("import { Wallet } from '@bloxwap/icons/react/wallet'");
+  const copyExample = page.getByRole('button', { name: 'Copy example code' });
+  await copyExample.click();
+  await expect(copyExample).toHaveAttribute('data-state', 'ok');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("import { Wallet } from '@bloxwap/icons/react/wallet'");
 });
 
 test('coarse pointers receive 48px targets', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ baseURL, hasTouch: true, isMobile: true, reducedMotion: 'reduce', viewport: { width: 390, height: 844 } });
-  const page = await context.newPage();
-  await page.goto('./');
-  for (const selector of [
-    '.hero-actions .hig-button',
-    '.package-install [role="tab"]',
-    '.install-command .copy-btn',
-    '.collection-filters button',
-    '.category-filters button',
-    '.format-tabs button',
-    '.color-controls button',
-    '.icon-source',
-    '.download-link',
-    '.footer-col a',
-  ]) {
-    const targets = await page.locator(selector).evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).minHeight)));
-    expect(targets.length, selector).toBeGreaterThan(0);
-    expect(Math.min(...targets), selector).toBeGreaterThanOrEqual(48);
+  try {
+    const page = await context.newPage();
+    await page.goto('./');
+    for (const selector of [
+      '.hero-actions .hig-button',
+      '.package-install [role="tab"]',
+      '.install-command .copy-btn',
+      '.collection-filters button',
+      '.category-filters button',
+      '.format-tabs button',
+      '.color-controls button',
+      '.icon-source',
+      '.download-link',
+      '.footer-col a',
+    ]) {
+      const targets = await page.locator(selector).evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).minHeight)));
+      expect(targets.length, selector).toBeGreaterThan(0);
+      expect(Math.min(...targets), selector).toBeGreaterThanOrEqual(48);
+    }
+    const footerWidths = await page.locator('.footer-col a, .footer-base a').evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).minWidth)));
+    expect(Math.min(...footerWidths)).toBeGreaterThanOrEqual(48);
+  } finally {
+    await context.close();
   }
-  const footerWidths = await page.locator('.footer-col a, .footer-base a').evaluateAll(elements => elements.map(element => parseFloat(getComputedStyle(element).minWidth)));
-  expect(Math.min(...footerWidths)).toBeGreaterThanOrEqual(48);
-  await context.close();
 });
 
 test('short viewports and display preferences preserve access and selected states', async ({ page }) => {
@@ -230,32 +238,34 @@ test('short viewports and display preferences preserve access and selected state
     await expect(control).toHaveCSS('outline-style', 'solid');
   }
   const session = await page.context().newCDPSession(page);
-  await session.send('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }],
-  });
-  const nav = page.locator('#nd-nav > .backdrop-blur-lg');
-  const bodyBackground = await page.locator('body').evaluate(element => getComputedStyle(element).backgroundColor);
-  await expect(nav).toHaveCSS('backdrop-filter', 'none');
-  await expect(nav).toHaveCSS('background-color', bodyBackground);
-  await page.locator('button[data-search-full]').click();
-  const overlay = page.locator('.bg-fd-overlay');
-  await expect(overlay).toHaveCSS('backdrop-filter', 'none');
-  await expect(overlay).toHaveCSS('background-color', bodyBackground);
-  await session.detach();
+  try {
+    await session.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }],
+    });
+    const nav = page.locator('#nd-nav > .backdrop-blur-lg');
+    const bodyBackground = await page.locator('body').evaluate(element => getComputedStyle(element).backgroundColor);
+    await expect(nav).toHaveCSS('backdrop-filter', 'none');
+    await expect(nav).toHaveCSS('background-color', bodyBackground);
+    await page.locator('button[data-search-full]').click();
+    const overlay = page.locator('.bg-fd-overlay');
+    await expect(overlay).toHaveCSS('backdrop-filter', 'none');
+    await expect(overlay).toHaveCSS('background-color', bodyBackground);
+  } finally {
+    await session.detach();
+  }
 });
 
-test('320px layouts and 200% text reflow without horizontal page scrolling', async ({ page }) => {
+test('320px layouts and 200% text reflow without horizontal page scrolling', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('./');
-  await page.evaluate(() => document.fonts.ready);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: 'test-results/mobile-320.png', fullPage: true });
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('mobile-320.png'), fullPage: true });
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: 'test-results/mobile-320-large-text.png', fullPage: true });
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('mobile-320-large-text.png'), fullPage: true });
   await page.goto('./docs/react/');
   await expect(page.getByRole('heading', { name: 'React', exact: true })).toBeVisible();
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expectNoHorizontalOverflow(page);
 });

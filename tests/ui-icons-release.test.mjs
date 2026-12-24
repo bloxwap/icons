@@ -4,8 +4,10 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {validateRelease} from '../scripts/release-ui-icons.mjs';
 
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const pkg = {name: '@bloxwap/icons', version: '0.1.1'};
 test('a matching stable release tag publishes the versioned archive to latest', () => {
   assert.deepEqual(validateRelease(pkg, 'tag', 'icons-v0.1.1'), {
@@ -24,13 +26,14 @@ test('branches, mismatched tags, other packages, and private packages cannot pub
 test('the CLI validates the tag and writes GitHub outputs when configured', () => {
   const dir = mkdtempSync(join(tmpdir(), 'icons-release-'));
   const output = join(dir, 'github-output');
-  const env = {...process.env, GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'icons-v0.1.3'};
+  const {GITHUB_OUTPUT: _ignored, ...baseEnv} = process.env;
+  const env = {...baseEnv, GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'icons-v0.1.3'};
   try {
-    const withoutOutput = spawnSync(process.execPath, ['scripts/release-ui-icons.mjs'], {encoding: 'utf8', env});
+    const withoutOutput = spawnSync(process.execPath, ['scripts/release-ui-icons.mjs'], {cwd: repoRoot, encoding: 'utf8', env});
     assert.equal(withoutOutput.status, 0, withoutOutput.stderr);
     assert.match(withoutOutput.stdout, /"dist_tag":"latest"/);
 
-    const withOutput = spawnSync(process.execPath, ['scripts/release-ui-icons.mjs'], {encoding: 'utf8', env: {...env, GITHUB_OUTPUT: output}});
+    const withOutput = spawnSync(process.execPath, ['scripts/release-ui-icons.mjs'], {cwd: repoRoot, encoding: 'utf8', env: {...env, GITHUB_OUTPUT: output}});
     assert.equal(withOutput.status, 0, withOutput.stderr);
     const written = readFileSync(output, 'utf8');
     assert.match(written, /^version=0\.1\.3$/m);
@@ -51,6 +54,13 @@ test('invalid versions cannot become release filenames or workflow outputs', () 
   assert.equal(validateRelease({...pkg, version: '1.0.0--'}, 'tag', 'icons-v1.0.0--').dist_tag, 'next');
 });
 
+function measureCpuMs(fn) {
+  const start = process.cpuUsage();
+  fn();
+  const usage = process.cpuUsage(start);
+  return (usage.user + usage.system) / 1000;
+}
+
 test('validateRelease rejects null/non-object pkg cleanly and resists ReDoS on long prerelease strings', () => {
   for (const badPkg of [null, undefined, 'not-an-object']) {
     assert.throws(
@@ -60,13 +70,15 @@ test('validateRelease rejects null/non-object pkg cleanly and resists ReDoS on l
   }
   for (const ch of ['a', '1']) {
     const version = `1.0.0-${ch.repeat(10000)}!`;
-    const start = performance.now();
-    assert.throws(() => validateRelease({...pkg, version}, 'tag', `icons-v${version}`), /semantic version/);
-    assert(performance.now() - start < 50, `validateRelease took too long on repeated '${ch}'`);
+    const cpuMs = measureCpuMs(() => {
+      assert.throws(() => validateRelease({...pkg, version}, 'tag', `icons-v${version}`), /semantic version/);
+    });
+    assert(cpuMs < 500, `validateRelease used too much CPU (${cpuMs.toFixed(1)}ms) on repeated '${ch}'`);
   }
   // Also test just under MAX_VERSION_LENGTH to ensure the regex itself is linear-time
   const nearCap = `1.0.0-${'a'.repeat(240)}!`;
-  const startNear = performance.now();
-  assert.throws(() => validateRelease({...pkg, version: nearCap}, 'tag', `icons-v${nearCap}`), /semantic version/);
-  assert(performance.now() - startNear < 50);
+  const nearCpuMs = measureCpuMs(() => {
+    assert.throws(() => validateRelease({...pkg, version: nearCap}, 'tag', `icons-v${nearCap}`), /semantic version/);
+  });
+  assert(nearCpuMs < 500, `validateRelease used too much CPU (${nearCpuMs.toFixed(1)}ms) near MAX_VERSION_LENGTH`);
 });

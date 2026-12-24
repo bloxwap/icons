@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
@@ -31,7 +32,7 @@ const {Check: check} = await import('../dist/definitions/check.js');
 
 const catalog = JSON.parse(readFileSync(new URL('../catalog.json', import.meta.url)));
 const manifest = JSON.parse(readFileSync(new URL('../dist/manifest.json', import.meta.url)));
-const packageRoot = new URL('..', import.meta.url).pathname;
+const packageRoot = fileURLToPath(new URL('..', import.meta.url));
 
 const SHARP_BATCH_SIZE = 16;
 let definitionsPromise;
