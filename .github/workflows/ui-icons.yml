@@ -23,6 +23,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/*/
+            /packages/icons/
+            /src/
+            /tests/
+            /scripts/
+            /assets/notfound.png
+            /assets/protocols/aave.png
+            /assets/memes/cute.gif
+            /assets/memes/goodnight.gif
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.1.0
@@ -30,25 +42,25 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm install --filter '!@bloxwap/icons-docs' --frozen-lockfile --ignore-scripts
       - name: Build server and icon library in parallel
         run: |
           set -euo pipefail
           pnpm run build & p1=$!
-          pnpm --filter @bloxwap/icons build & p2=$!
+          pnpm --filter @bloxwap/icons exec node scripts/build.mjs --skip-generate & p2=$!
           rc=0
           for pid in "$p1" "$p2"; do wait "$pid" || rc=1; done
           exit "$rc"
-      - name: Run release validation, typecheck, and unit tests in parallel
+      - name: Run release validation, typecheck, unit tests, and pack in parallel
         run: |
           set -euo pipefail
           node --test tests/*.test.cjs tests/*.test.mjs & p1=$!
           pnpm --filter @bloxwap/icons check & p2=$!
           pnpm --filter @bloxwap/icons test & p3=$!
+          node scripts/pack-ui-icons.mjs & p4=$!
           rc=0
-          for pid in "$p1" "$p2" "$p3"; do wait "$pid" || rc=1; done
+          for pid in "$p1" "$p2" "$p3" "$p4"; do wait "$pid" || rc=1; done
           exit "$rc"
-      - run: node scripts/pack-ui-icons.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bloxwap-icons
