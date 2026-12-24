@@ -246,14 +246,7 @@ test("unbounded Sharp dimensions are rejected and assetDirectoryIndex does not g
   }
 });
 
-test("sluggify is linear-time, cache keys prevent collisions/flooding, and setCache always enforces TTL", async () => {
-  // Linear-time sluggify (ReDoS hardening)
-  const start = performance.now();
-  const resSlug = cacheClient.sluggify(`${"-".repeat(100000)}a${"-".repeat(100000)}`);
-  const elapsedMs = performance.now() - start;
-  assert.equal(resSlug, "a");
-  assert(elapsedMs < 200, `sluggify took too long: ${elapsedMs}ms`);
-
+test("cache keys prevent collisions/flooding and setCache always enforces TTL", async () => {
   // Path vs query delimiter collision prevention (aave?v3 vs aave-v3)
   const keyAaveWithExtra = imageResize.getCacheKey({ originalUrl: "/icons/protocols/aave?v3&w=48&h=48" });
   const keyAaveV3 = imageResize.getCacheKey({ originalUrl: "/icons/protocols/aave-v3?w=48&h=48" });

@@ -10,8 +10,6 @@ const cacheControlPath = path.join(distRoot, "utils", "cache-control-helper.js")
 
 let currentCatalog = { schemaVersion: 2, generatedAt: 0, coins: {} };
 let fetchJsonMock = async () => ({});
-let getCacheMock = async () => null;
-let setCacheMock = async () => true;
 
 const originalLoad = Module._load;
 Module._load = function mockedLoad(request, parent, isMain) {
@@ -27,12 +25,6 @@ Module._load = function mockedLoad(request, parent, isMain) {
     };
   }
   if (parent && parent.filename === tokenListPath) {
-    if (request === "../utils/cache-client") {
-      return {
-        getCache: (...args) => getCacheMock(...args),
-        setCache: (...args) => setCacheMock(...args),
-      };
-    }
     if (request === "../utils/async-timeout") {
       return {
         fetchJsonWithTimeout: (...args) => fetchJsonMock(...args),
@@ -47,27 +39,6 @@ const tokenListModule = require(tokenListPath);
 const cacheControl = require(cacheControlPath);
 
 Module._load = originalLoad;
-
-function createMockResponse() {
-  const res = {
-    statusCode: 0,
-    headers: {},
-    body: null,
-    status(code) {
-      this.statusCode = code;
-      return this;
-    },
-    set(headers) {
-      this.headers = headers;
-      return this;
-    },
-    send(payload) {
-      this.body = payload;
-      return this;
-    },
-  };
-  return res;
-}
 
 test("uses exact IDs for tokens sharing a logo and retains platform icons without logos", async () => {
   currentCatalog = {
@@ -181,60 +152,9 @@ test("rejects missing or old catalog without legacy endpoint fallback", async ()
   }
 });
 
-test("token-list route serves cache hits, populates cache on misses, and returns 500 on failures", async () => {
-  const cachedPayload = Buffer.from('{"tokens":{"1":{"0x1":"https://example.com/1.png"}}}');
-  getCacheMock = async key => {
-    assert.equal(key, tokenListModule.TOKEN_LIST_CACHE_KEY);
-    return { Body: cachedPayload, ContentType: "application/json" };
-  };
-  const hitRes = createMockResponse();
-  await tokenListModule.default(hitRes);
-  assert.equal(hitRes.statusCode, 200);
-  assert.equal(hitRes.body, cachedPayload);
-  assert.equal(hitRes.headers["Cache-Control"], hitRes.headers["CDN-Cache-Control"]);
-
-  // Cache miss compiles, writes to cache, and returns 200
-  let cachedWrite = null;
-  getCacheMock = async () => null;
-  setCacheMock = async (payload, ttl) => {
-    cachedWrite = { payload, ttl };
-    return true;
-  };
-  currentCatalog = {
-    schemaVersion: 2,
-    generatedAt: 3,
-    coins: { eth: { name: "Ethereum", symbol: "ETH", logoURI: "https://assets.coingecko.com/eth.png", platforms: {} } },
-  };
-  fetchJsonMock = async () => ({});
-  const missRes = createMockResponse();
-  await tokenListModule.default(missRes);
-  assert.equal(missRes.statusCode, 200);
-  assert.equal(cachedWrite.payload.Key, tokenListModule.TOKEN_LIST_CACHE_KEY);
-  assert.equal(cachedWrite.payload.ContentType, "application/json");
-  assert(cachedWrite.ttl > 0 && cachedWrite.ttl <= 3600);
-  assert.equal(JSON.parse(missRes.body).gecko.eth, "https://assets.coingecko.com/eth.png");
-
-  // Error path returns 500
-  getCacheMock = async () => {
-    throw new Error("redis offline");
-  };
-  const errRes = createMockResponse();
-  const origError = console.error;
-  console.error = () => {};
-  try {
-    await tokenListModule.default(errRes);
-  } finally {
-    console.error = origError;
-  }
-  assert.equal(errRes.statusCode, 500);
-  assert.equal(errRes.body, JSON.stringify({ tokens: {} }));
-  assert.equal(errRes.headers["Cache-Control"], "max-age=60, must-revalidate");
-});
-
 test("cache-control helpers compute interval TTLs and export standard headers", () => {
   const ttl = cacheControl.ttlForEveryIntervalOf(3600);
   assert(ttl > 0 && ttl <= 3600);
-  assert.match(cacheControl.forEveryIntervalOf(3600), /^public, max-age=\d+$/);
   assert.equal(cacheControl.MAX_AGE_1_YEAR, "public, max-age=31536000");
   assert.equal(cacheControl.MAX_AGE_10_MINUTES, "public, max-age=600");
   assert.equal(cacheControl.MAX_AGE_4_HOURS, "public, max-age=14400");

@@ -38,7 +38,7 @@ export class InvalidResizeParamsError extends RangeError {
   }
 }
 
-export const ASSETS_ROOT_MAP: { [key: string]: `assets/${string}` | undefined } = {
+export const ASSETS_ROOT_MAP: Record<string, `assets/${string}`> = {
   "agg_icons": "assets/agg_icons",
   "chains": "assets/chains",
   "crypto-cards": "assets/crypto-cards",
@@ -73,7 +73,7 @@ const buildAllowedAssetRoots = (): Map<string, string> => {
   };
 
   for (const dir of Object.values(ASSETS_ROOT_MAP)) {
-    if (dir) register(dir);
+    register(dir);
   }
   register(EQUITY_ASSETS_ROOT);
   register(EQUITY_FLAGS_ROOT);
@@ -490,9 +490,6 @@ export const handleImageResize = async (req: Request, res: Response) => {
     }
 
     const assetsRoot = ASSETS_ROOT_MAP[category];
-    if (!assetsRoot) {
-      return res.status(200).send("TOKEN ICONS NOT SUPPORTED YET");
-    }
 
     const Key = getCacheKey(req);
     return await handleAssetImageResize(req, res, {
@@ -506,44 +503,6 @@ export const handleImageResize = async (req: Request, res: Response) => {
       .status(500)
       .set({ "Cache-Control": MAX_AGE_10_MINUTES, "CDN-Cache-Control": MAX_AGE_10_MINUTES })
       .send("ERROR");
-  }
-};
-
-// cacheKey includes both the path and query params
-export const getResizeImageResponse = async (cacheKey: string, params: ResizeParams, buffer: Buffer) => {
-  try {
-    const cacheObject = await getCache(cacheKey);
-    if (cacheObject) {
-      return new Response(new Uint8Array(cacheObject.Body), {
-        headers: {
-          "Content-Type": cacheObject.ContentType,
-          "Cache-Control": MAX_AGE_1_YEAR,
-          "CDN-Cache-Control": MAX_AGE_1_YEAR,
-        },
-        status: 200,
-      });
-    }
-
-    const { payload, contentType } = await resizeImageBuffer(params, buffer);
-    await cacheRenderedImageIfBounded(cacheKey, payload, contentType);
-    return new Response(new Uint8Array(payload), {
-      headers: {
-        "Content-Type": contentType,
-        "Cache-Control": MAX_AGE_1_YEAR,
-        "CDN-Cache-Control": MAX_AGE_1_YEAR,
-      },
-      status: 200,
-    });
-  } catch (error) {
-    console.error("[error] [getResizeImageResponse] %s %s", sanitizeLogValue(cacheKey), JSON.stringify(params));
-    console.error(error);
-    return new Response("ERROR", {
-      headers: {
-        "Cache-Control": MAX_AGE_10_MINUTES,
-        "CDN-Cache-Control": MAX_AGE_10_MINUTES,
-      },
-      status: 500,
-    });
   }
 };
 

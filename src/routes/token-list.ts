@@ -1,7 +1,4 @@
 import { getCGTokenCatelog, CoinGeckoCatalog } from "../utils/token-catalog";
-import { Response } from "express";
-import { setCache, getCache } from "../utils/cache-client";
-import { forEveryIntervalOf, ttlForEveryIntervalOf } from "../utils/cache-control-helper";
 import { fetchJsonWithTimeout } from "../utils/async-timeout";
 
 export type TokenList = {
@@ -214,60 +211,4 @@ export const compileTokenList = async (): Promise<TokenList> => {
   }
 
   return { tokens: logoDirectory, gecko: geckoLogoDirectory, geckoPlatforms: geckoPlatformDirectory };
-};
-
-export default async (res: Response) => {
-  try {
-    const cached = await getCache(TOKEN_LIST_CACHE_KEY);
-    if (cached) {
-      const { Body, ContentType } = cached;
-      const cacheControl = forEveryIntervalOf(3600);
-      res
-        .status(200)
-        .set({
-          "content-type": ContentType,
-          "Cache-Control": cacheControl,
-          "CDN-Cache-Control": cacheControl,
-        })
-        .send(Body);
-      return;
-    }
-
-    const tokenList = await compileTokenList();
-    const payload = JSON.stringify(tokenList);
-
-    // convert the payload to a node.js buffer then put into cache using the setCache function
-    const buffer = Buffer.from(payload);
-    await setCache(
-      {
-        Key: TOKEN_LIST_CACHE_KEY,
-        Body: buffer,
-        ContentType: "application/json",
-      },
-      ttlForEveryIntervalOf(3600),
-    );
-
-    const cacheControl = forEveryIntervalOf(3600);
-    res
-      .status(200)
-      .set({
-        "content-type": "application/json",
-        "Cache-Control": cacheControl,
-        "CDN-Cache-Control": cacheControl,
-      })
-      .send(payload);
-    return;
-  } catch (error: unknown) {
-    console.error(`[error] [token-list]`);
-    console.error(error);
-    res
-      .status(500)
-      .set({
-        "content-type": "application/json",
-        "Cache-Control": "max-age=60, must-revalidate",
-        "CDN-Cache-Control": "max-age=60, must-revalidate",
-      })
-      .send(JSON.stringify({ tokens: {} }));
-    return;
-  }
 };

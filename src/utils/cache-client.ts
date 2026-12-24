@@ -22,17 +22,6 @@ redis.on("error", (error) => {
 
 export const DEFAULT_CACHE_TTL_SECONDS = 60 * 60 * 24 * 7;
 
-export const sluggify = (input: string) => {
-  const slug = decodeURIComponent(input)
-    .toLowerCase()
-    .replace(/[^\w/]+/g, "-");
-  let start = 0;
-  let end = slug.length;
-  while (start < end && slug.charCodeAt(start) === 45) start++;
-  while (end > start && slug.charCodeAt(end - 1) === 45) end--;
-  return slug.slice(start, end);
-};
-
 /**
  * RedisCacheObject is the object stored in Redis
  *

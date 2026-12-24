@@ -83,43 +83,6 @@ const chainIconUrls: { [chainId: number]: string } = {
   4217: 'tempo',
 };
 
-export const trustWalletChainsMap: { [chainId: number]: string } = {
-  1: "ethereum",
-  56: "smartchain",
-  137: "polygon",
-  10: "optimism",
-  42161: "arbitrum",
-  43114: "avalanchec",
-  100: "xdai",
-  250: "fantom",
-  // 8217: "klaytn",
-  1313161554: "aurora",
-  42220: "celo",
-  25: "cronos",
-  // 2000: "dogechain",
-  // 1285: "moonriver",
-  // 199: "bttc",
-  42262: "oasis",
-  // 106: "velas",
-  128: "heco",
-  1666600000: "harmony",
-  // 288: "boba",
-  66: "okexchain",
-  // 122: "fuse",
-  1284: "moonbeam",
-  8453: "base",
-  81457: "blast",
-  146: "sonic",
-  98866: "plume-mainnet",
-  // 130: "unichain",
-  4326: 'megaeth',
-  143: 'monad',
-  // 57073: 'ink',
-  // 480: 'worldchain',
-  9745: 'plasma',
-  4217: 'tempo',
-} as const;
-
 const blacklistedTokens = new Set(["0x2338a5d62E9A766289934e8d2e83a443e8065b83"].map((token) => token.toLowerCase()));
 
 let tokenListMemoryCache: { value: TokenList; expiresAt: number } | null = null;
