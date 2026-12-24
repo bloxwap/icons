@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "packageManager": "pnpm@11.1.0",
   "description": "",
-  "main": "index.js",
+  "main": "dist/app.js",
   "scripts": {
     "dev": "turbo dev",
     "build": "tsc",

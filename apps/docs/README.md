@@ -15,7 +15,6 @@ open-source projects' 3900-series. Ports 3900–3908 are already assigned to
 their sites and previews, including SFX browser tests on 3908. Icons binds
 explicitly to IPv4 on 3909 so HTTP and hot-reload WebSocket requests use
 the same server.
-Use `pnpm docs:test:dev` to check that the dev page stays stable while idle.
 The docs scripts build the UI package automatically. No sibling checkout,
 asset-server credentials, Redis, or S3 service is needed.
 

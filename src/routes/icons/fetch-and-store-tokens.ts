@@ -75,7 +75,7 @@ export default async (req: Request, res: Response) => {
   }
 };
 
-export const fetchAndSaveTokenImage = async (key: string, imgUrl: string) => {
+const fetchAndSaveTokenImage = async (key: string, imgUrl: string) => {
   let parsed: URL;
   try {
     parsed = parseSafeRemoteUrl(imgUrl, COINGECKO_ALLOWED_HOSTS);

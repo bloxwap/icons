@@ -5,7 +5,7 @@ export const sanitizeLogValue = (value: unknown): string =>
     .replace(/[\r\n\x00-\x1f\x7f]/g, " ")
     .slice(0, 512);
 
-export const getConfiguredAdminSecret = (): string | null => {
+const getConfiguredAdminSecret = (): string | null => {
   const secret = process.env.ADMIN_AUTH;
   if (typeof secret !== "string") return null;
   const trimmed = secret.trim();

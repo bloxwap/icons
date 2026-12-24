@@ -7,8 +7,6 @@ import type { CatalogIcon, Collection, SourceRepository } from '@/lib/catalog';
 import { CopyButton } from './copy-button';
 import { IconArt } from './icon-art';
 
-export { IconArt };
-
 const categories = ['All icons', 'Interface', 'Navigation', 'Finance', 'Security', 'Communication', 'Chart tools'];
 const colors = [
   { label: 'White', value: tokens.colors.text.srgb },

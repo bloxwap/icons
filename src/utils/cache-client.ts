@@ -28,7 +28,7 @@ export const DEFAULT_CACHE_TTL_SECONDS = 60 * 60 * 24 * 7;
  * @property {string} Body - base64 encoded string of the content, e.g. image, html, etc.
  * @property {string} ContentType - the content type of the content, e.g. image/jpeg, text/html, etc.
  */
-export type RedisCacheObject = {
+type RedisCacheObject = {
   Body: string;
   ContentType: string;
 };
@@ -72,7 +72,7 @@ export const getCache = async (Key: string) => {
   }
 };
 
-export const deleteCache = async (...Keys: string[]) => {
+const deleteCache = async (...Keys: string[]) => {
   try {
     if (Keys.length === 0) return true;
     await withTimeout(redis.del(...Keys), REDIS_TIMEOUT_MS, "redis del");

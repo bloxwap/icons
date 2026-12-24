@@ -2,8 +2,8 @@ import dns from "dns";
 import net from "net";
 
 export const COINGECKO_ALLOWED_HOSTS: ReadonlySet<string> = new Set(["assets.coingecko.com"]);
-export const DEFAULT_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-export const DEFAULT_MAX_JSON_BYTES = 20 * 1024 * 1024;
+const DEFAULT_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const DEFAULT_MAX_JSON_BYTES = 20 * 1024 * 1024;
 
 export type DnsLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
 

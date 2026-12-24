@@ -16,11 +16,11 @@ const IMAGE_FETCH_TIMEOUT_MS = 8000;
 const FIT_VALUES = new Set<string>(["contain", "cover", "fill", "inside", "outside"]);
 const FORMAT_VALUES = new Set<string>(["webp", "png"]);
 
-export const MAX_RESIZE_DIMENSION = 1024;
+const MAX_RESIZE_DIMENSION = 1024;
 export const MAX_INPUT_PIXELS = 4096 * 4096;
-export const MAX_ANIMATED_PAGES = 60;
+const MAX_ANIMATED_PAGES = 60;
 export const MAX_CACHED_IMAGE_BYTES = 2 * 1024 * 1024;
-export const MAX_DIRECTORY_INDEX_ENTRIES = 64;
+const MAX_DIRECTORY_INDEX_ENTRIES = 64;
 export const ALLOWED_RASTER_FORMATS = new Set<string>(["png", "jpeg", "webp", "gif"]);
 
 const SHARP_INPUT_OPTIONS = { limitInputPixels: MAX_INPUT_PIXELS };
@@ -38,7 +38,7 @@ export class InvalidResizeParamsError extends RangeError {
   }
 }
 
-export const ASSETS_ROOT_MAP: Record<string, `assets/${string}`> = {
+const ASSETS_ROOT_MAP: Record<string, `assets/${string}`> = {
   "agg_icons": "assets/agg_icons",
   "chains": "assets/chains",
   "crypto-cards": "assets/crypto-cards",
@@ -241,10 +241,10 @@ export const resizeImageBuffer = async (params: ResizeParams, buffer: Buffer) =>
   };
 };
 
-export const resizeImage = async (params: ResizeParams, image: Sharp, knownFormat?: string) => {
+export const resizeImage = async (params: ResizeParams, image: Sharp) => {
   assertValidResizeParams(params);
   const { width, height, fit, format } = params;
-  const isGIF = (knownFormat ?? imageFormatCache.get(image) ?? (await image.metadata()).format) === "gif";
+  const isGIF = (imageFormatCache.get(image) ?? (await image.metadata()).format) === "gif";
   const sharpTransforms = isGIF
     ? sharp(await image.toBuffer(), SHARP_GIF_OPTIONS)
         .resize({
@@ -282,38 +282,31 @@ export const resizeImage = async (params: ResizeParams, image: Sharp, knownForma
 const formatResizeKeySuffix = (params: ResizeParams): string =>
   `w=${params.width ?? ""}&h=${params.height ?? ""}&fit=${params.fit}&format=${params.format}`;
 
-export const buildCanonicalCacheKey = (
-  pathname: string,
-  searchParams: URLSearchParams,
-  ignoreQueryParams = false,
-): string | null => {
+const buildCanonicalCacheKey = (pathname: string, searchParams: URLSearchParams): string | null => {
   const normalizedPath = pathname
     .split("/")
     .filter((segment) => segment.length > 0)
     .map((segment) => encodeURIComponent(decodeURIComponent(segment).toLowerCase()))
     .join("/");
   if (!normalizedPath) return null;
-  if (ignoreQueryParams) {
-    return `v2:${normalizedPath}`;
-  }
   const params = parseResizeParams(searchParams);
   return `v2:${normalizedPath}?${formatResizeKeySuffix(params)}`;
 };
 
-export const getCacheKey = (req: Request, ignoreQueryParams = false): string | null => {
+export const getCacheKey = (req: Request): string | null => {
   try {
     const url = new URL(req.originalUrl, "http://localhost");
-    return buildCanonicalCacheKey(url.pathname, url.searchParams, ignoreQueryParams);
+    return buildCanonicalCacheKey(url.pathname, url.searchParams);
   } catch (err) {
     console.error("[error] [getCacheKey] %s", sanitizeLogValue(req.originalUrl), err);
     return null;
   }
 };
 
-export const getCacheKeyFromUrl = (url: string, ignoreQueryParams = false): string | null => {
+export const getCacheKeyFromUrl = (url: string): string | null => {
   try {
     const parsedUrl = new URL(url);
-    return buildCanonicalCacheKey(parsedUrl.pathname, parsedUrl.searchParams, ignoreQueryParams);
+    return buildCanonicalCacheKey(parsedUrl.pathname, parsedUrl.searchParams);
   } catch (err) {
     console.error("[error] [getCacheKeyFromUrl] %s", sanitizeLogValue(url), err);
     return null;
@@ -568,14 +561,5 @@ export const getImage = async (src: string, assetsRoot?: string) => {
   } catch (error) {
     console.error("[error] [getImage]", error);
     return null;
-  }
-};
-
-export const isImage = async (buffer: Buffer) => {
-  try {
-    const metadata = await sharp(buffer, SHARP_INPUT_OPTIONS).metadata();
-    return Boolean(metadata.format && ALLOWED_RASTER_FORMATS.has(metadata.format));
-  } catch {
-    return false;
   }
 };
