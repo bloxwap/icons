@@ -33,7 +33,7 @@ npx expo install expo-image
 
 ## Release status
 
-`@bloxwap/icons@0.1.2` is published on npm as a pre-1.0 release; breaking changes may ship in minor versions until `1.0.0`.
+`@bloxwap/icons@0.1.3` is published on npm as a pre-1.0 release; breaking changes may ship in minor versions until `1.0.0`.
 
 ## Usage
 
@@ -88,7 +88,7 @@ import {Check} from '@bloxwap/icons/definitions/check';
 const svg = toSvg(Check, {color: 'currentColor', strokeWidth: 2});
 ```
 
-The root entry contains framework-independent types and SVG serialization. Raw SVGs are available from `@bloxwap/icons/svg/<name>.svg`, definitions from `@bloxwap/icons/definitions/<name>` support other renderers, and build-time catalog metadata is exported from `@bloxwap/icons/manifest`. Import individual icons; there is deliberately no global runtime icon-name registry.
+The root entry contains framework-independent types and SVG serialization. Raw SVGs are available from `@bloxwap/icons/svg/<name>.svg`, definitions from `@bloxwap/icons/definitions/<name>` support other renderers, build-time catalog metadata is exported from `@bloxwap/icons/manifest`, and the audited consumer inventory is exported from `@bloxwap/icons/usage`. Import individual icons; there is deliberately no global runtime icon-name registry.
 
 ### Accessibility
 
@@ -96,7 +96,7 @@ Icons are decorative by default. Name the containing button or control. For an i
 
 ## Consumer collections
 
-`usage.json` records the Bloxwap monorepo imports and content metadata alongside all 137 SVGs in the Pro chart library, with source paths, revisions, and chart SVG checksums. The docs gallery uses that allowlist; older package exports are retained for consumer compatibility.
+`usage.json` (exported as `@bloxwap/icons/usage`) records the Bloxwap monorepo imports and content metadata alongside all 137 SVGs in the Pro chart library, with source paths, revisions, and chart SVG checksums. The docs gallery uses that allowlist; older package exports are retained for consumer compatibility.
 
 To refresh the snapshot from a checkout of the [source repository](https://github.com/bloxwap/icons), run from the repository root:
 

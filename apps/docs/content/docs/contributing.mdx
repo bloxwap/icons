@@ -46,8 +46,14 @@ Open `http://127.0.0.1:3909`. Documentation pages live in `apps/docs/content/doc
 
 ```sh
 NEXT_PUBLIC_BASE_PATH=/icons pnpm docs:build
-NEXT_PUBLIC_BASE_PATH=/icons pnpm docs:preview
+NEXT_PUBLIC_BASE_PATH=/icons pnpm docs:check
 pnpm docs:test
+```
+
+To inspect the static export locally at `http://127.0.0.1:3918/icons/`, run:
+
+```sh
+NEXT_PUBLIC_BASE_PATH=/icons pnpm docs:preview
 ```
 
 The static export is written to `apps/docs/out`. Its generated search index works without a server API. The GitHub Pages workflow builds and validates the export on pull requests and deploys changes from the repository's default branch.

@@ -61,8 +61,7 @@ It validates pull requests and uploads/deploys `apps/docs/out` from the default
 branch, `main`. It uses `/icons` as
 the base path and `https://bloxwap.github.io` as the site origin.
 
-In GitHub Settings → Pages, select **GitHub Actions** as the source and clear
-the legacy `icons.llama.fi` custom domain before the first documentation release.
-This change prepares deployment; it does not modify repository settings or
-publish the current working tree. Consumers of the old protocol-only Pages
-endpoint need a separate asset hosting destination before that endpoint is retired.
+GitHub Pages is configured in GitHub Settings → Pages with **GitHub Actions**
+as the source and no legacy `icons.llama.fi` custom domain, serving the site at
+`https://bloxwap.github.io/icons/`. Consumers of the old protocol-only Pages
+endpoint need a separate asset hosting destination.

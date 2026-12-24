@@ -139,6 +139,8 @@ integrity matched. Optional native peers were not installed for the web consumer
 Native runtime verification remains the fixture results above.
 
 The tag-triggered CI release workflow's release guard tests and actionlint checks
-pass. The later self-hosted Mac runner configuration uses the organization
-`NPM_TOKEN` instead of trusted publishing. Before a CI release, ensure a matching
-runner is available and the token has publish access, as described in the README.
+pass. The workflow was later updated so `build` and `publish` run on GitHub-hosted
+`ubuntu-24.04` (still gated by the self-hosted macOS `security` job) while
+authenticating with the organization `NPM_TOKEN` instead of trusted publishing.
+Before a CI release, ensure a matching self-hosted macOS runner is available for
+the `security` job and the token has publish access, as described in the README.
