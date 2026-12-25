@@ -1,13 +1,14 @@
-import dns from "dns";
-import net from "net";
+import { promises as dnsPromises } from "dns";
+import { isIP } from "net";
 
 export const COINGECKO_ALLOWED_HOSTS: ReadonlySet<string> = new Set(["assets.coingecko.com"]);
 const DEFAULT_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const DEFAULT_MAX_JSON_BYTES = 20 * 1024 * 1024;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
-export type DnsLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
+type DnsLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
 
-export interface SafeFetchOptions {
+interface SafeFetchOptions {
   allowedHosts?: ReadonlySet<string>;
   maxBytes?: number;
   lookup?: DnsLookupFn;
@@ -21,11 +22,7 @@ export class TimeoutError extends Error {
 }
 
 const isPrivateOrReservedIpv4 = (ip: string): boolean => {
-  const parts = ip.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-    return true;
-  }
-  const [a, b, c] = parts;
+  const [a, b, c] = ip.split(".").map(Number);
   if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
   if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
   if (a === 169 && b === 254) return true; // Link-local / cloud metadata 169.254.0.0/16
@@ -38,57 +35,40 @@ const isPrivateOrReservedIpv4 = (ip: string): boolean => {
   return false;
 };
 
-const expandIpv6 = (rawIp: string): number[] | null => {
-  const zoneIndex = rawIp.indexOf("%");
-  const ip = (zoneIndex === -1 ? rawIp : rawIp.slice(0, zoneIndex)).toLowerCase();
-  const parts = ip.split("::");
-  if (parts.length > 2) return null;
-
-  const parseSide = (side: string): number[] | null => {
+const expandIpv6 = (ip: string): number[] => {
+  const parts = ip.toLowerCase().split("::");
+  const parseSide = (side: string): number[] => {
     if (side === "") return [];
-    const segments = side.split(":");
     const out: number[] = [];
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
+    for (const seg of side.split(":")) {
       if (seg.includes(".")) {
-        if (i !== segments.length - 1 || net.isIP(seg) !== 4) return null;
         const octets = seg.split(".").map(Number);
         out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
       } else {
-        if (!/^[0-9a-f]{1,4}$/.test(seg)) return null;
         out.push(Number.parseInt(seg, 16));
       }
     }
     return out;
   };
-
   const left = parseSide(parts[0]);
-  if (!left) return null;
-  if (parts.length === 1) {
-    return left.length === 8 ? left : null;
-  }
+  if (parts.length === 1) return left;
   const right = parseSide(parts[1]);
-  if (!right) return null;
-  const missing = 8 - (left.length + right.length);
-  if (missing < 1) return null;
-  return [...left, ...new Array<number>(missing).fill(0), ...right];
+  return [...left, ...new Array<number>(8 - (left.length + right.length)).fill(0), ...right];
 };
 
 export const isPrivateOrReservedIp = (rawIp: string): boolean => {
   if (typeof rawIp !== "string") return true;
   const ip = rawIp.startsWith("[") && rawIp.endsWith("]") ? rawIp.slice(1, -1) : rawIp;
-  const zoneIndex = ip.indexOf("%");
+  const zoneIndex = ip.includes(":") ? ip.indexOf("%") : -1;
   const cleanIp = zoneIndex === -1 ? ip : ip.slice(0, zoneIndex);
-  const family = net.isIP(cleanIp);
+  const family = isIP(cleanIp);
   if (family === 4) {
     return isPrivateOrReservedIpv4(cleanIp);
   }
   if (family !== 6) {
     return true;
   }
-  const groups = expandIpv6(cleanIp);
-  if (!groups) return true;
-  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = expandIpv6(cleanIp);
 
   // Unspecified (::), loopback (::1), IPv4-compatible (::/96)
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true;
@@ -129,7 +109,7 @@ export const isPrivateOrReservedIp = (rawIp: string): boolean => {
 };
 
 const defaultDnsLookup: DnsLookupFn = (hostname: string) =>
-  dns.promises.lookup(hostname, { all: true, verbatim: true });
+  dnsPromises.lookup(hostname, { all: true, verbatim: true });
 
 export const parseSafeRemoteUrl = (rawUrl: string, allowedHosts?: ReadonlySet<string>): URL => {
   let parsed: URL;
@@ -162,7 +142,7 @@ export const parseSafeRemoteUrl = (rawUrl: string, allowedHosts?: ReadonlySet<st
   if (allowedHosts && !allowedHosts.has(hostname)) {
     throw new Error("Remote host is not allowed");
   }
-  if (net.isIP(bareHost) !== 0 && isPrivateOrReservedIp(bareHost)) {
+  if (isIP(bareHost) !== 0 && isPrivateOrReservedIp(bareHost)) {
     throw new Error("Blocked private or reserved IP address");
   }
   return parsed;
@@ -179,10 +159,7 @@ export const isAllowedCoinGeckoUrl = (rawUrl: string): boolean => {
 
 const assertPublicHostname = async (hostname: string, lookup: DnsLookupFn = defaultDnsLookup): Promise<void> => {
   const bareHost = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
-  if (net.isIP(bareHost) !== 0) {
-    if (isPrivateOrReservedIp(bareHost)) {
-      throw new Error("Blocked private or reserved IP address");
-    }
+  if (isIP(bareHost) !== 0) {
     return;
   }
   const records = await lookup(bareHost);
@@ -193,6 +170,12 @@ const assertPublicHostname = async (hostname: string, lookup: DnsLookupFn = defa
     if (isPrivateOrReservedIp(record.address)) {
       throw new Error("Blocked private or reserved IP address");
     }
+  }
+};
+
+const assertValidTimeoutMs = (timeoutMs: number): void => {
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new RangeError(`timeoutMs must be a finite number between 1 and ${MAX_TIMEOUT_MS}`);
   }
 };
 
@@ -247,6 +230,7 @@ const readBoundedResponseBuffer = async (response: Response, maxBytes: number): 
 };
 
 export const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
+  assertValidTimeoutMs(timeoutMs);
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
   const timeoutPromise = new Promise<never>((_, reject) => {
@@ -258,9 +242,7 @@ export const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, lab
   try {
     return await Promise.race([promise, timeoutPromise]);
   } finally {
-    if (timeout) {
-      clearTimeout(timeout);
-    }
+    clearTimeout(timeout);
   }
 };
 
@@ -269,6 +251,7 @@ export const fetchJsonWithTimeout = async <T>(
   timeoutMs: number,
   options?: SafeFetchOptions,
 ): Promise<T> => {
+  assertValidTimeoutMs(timeoutMs);
   const maxBytes = options?.maxBytes ?? DEFAULT_MAX_JSON_BYTES;
   assertValidMaxBytes(maxBytes);
   const parsed = parseSafeRemoteUrl(url, options?.allowedHosts);
@@ -280,6 +263,7 @@ export const fetchJsonWithTimeout = async <T>(
   try {
     const response = await fetch(parsed.href, { signal: controller.signal, redirect: "error" });
     if (!response.ok) {
+      await response.body?.cancel?.().catch(() => {});
       throw new Error(`Request failed with ${response.status} for ${parsed.origin}${parsed.pathname}`);
     }
     if (
@@ -313,6 +297,7 @@ export const fetchBufferWithTimeout = async (
   timeoutMs: number,
   options?: SafeFetchOptions,
 ): Promise<{ buffer: Buffer; contentType: string | null; responseUrl: string; ok: boolean; status: number }> => {
+  assertValidTimeoutMs(timeoutMs);
   const maxBytes = options?.maxBytes ?? DEFAULT_MAX_IMAGE_BYTES;
   assertValidMaxBytes(maxBytes);
   const parsed = parseSafeRemoteUrl(url, options?.allowedHosts);
@@ -324,6 +309,7 @@ export const fetchBufferWithTimeout = async (
   try {
     const response = await fetch(parsed.href, { signal: controller.signal, redirect: "error" });
     if (!response.ok) {
+      await response.body?.cancel?.().catch(() => {});
       return {
         buffer: Buffer.alloc(0),
         contentType: response.headers.get("content-type"),

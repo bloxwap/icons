@@ -2,14 +2,15 @@ import { config } from "dotenv";
 config();
 
 import { existsSync, readdirSync } from "fs";
-import path from "path";
+import { join, resolve, sep } from "path";
 import type { FitEnum, Sharp } from "sharp";
-import sharp from "sharp";
-import { DEFAULT_CACHE_TTL_SECONDS, getCache, setCache } from "./cache-client";
+import { DEFAULT_CACHE_TTL_SECONDS, MAX_CACHED_IMAGE_BYTES, getCache, setCache } from "./cache-client";
 import { MAX_AGE_1_YEAR, MAX_AGE_10_MINUTES, MAX_AGE_4_HOURS } from "./cache-control-helper";
 import type { Request, Response } from "express";
 import { fetchBufferWithTimeout, parseSafeRemoteUrl } from "./async-timeout";
 import { sanitizeLogValue } from "./admin-auth";
+
+const sharp: typeof import("sharp").default = require("sharp");
 
 const blacklistedDomains = ["shibawallet.pro"];
 const IMAGE_FETCH_TIMEOUT_MS = 8000;
@@ -19,11 +20,23 @@ const FORMAT_VALUES = new Set<string>(["webp", "png"]);
 const MAX_RESIZE_DIMENSION = 1024;
 export const MAX_INPUT_PIXELS = 4096 * 4096;
 const MAX_ANIMATED_PAGES = 60;
-export const MAX_CACHED_IMAGE_BYTES = 2 * 1024 * 1024;
-const MAX_DIRECTORY_INDEX_ENTRIES = 64;
+export { MAX_CACHED_IMAGE_BYTES };
 export const ALLOWED_RASTER_FORMATS = new Set<string>(["png", "jpeg", "webp", "gif"]);
 
 const SHARP_INPUT_OPTIONS = { limitInputPixels: MAX_INPUT_PIXELS };
+
+export const detectAllowedRasterFormat = async (buffer: Buffer): Promise<string | null> => {
+  if (buffer.length === 0) return null;
+  try {
+    const metadata = await sharp(buffer, SHARP_INPUT_OPTIONS).metadata();
+    if (!metadata.format || !ALLOWED_RASTER_FORMATS.has(metadata.format)) {
+      return null;
+    }
+    return metadata.format;
+  } catch {
+    return null;
+  }
+};
 
 const getGifSharpOptions = async (input: Buffer | string) => {
   const metadata = await sharp(input, SHARP_INPUT_OPTIONS).metadata();
@@ -68,9 +81,9 @@ const ASSETS_ROOT_MAP: Record<string, `assets/${string}`> = {
   "stocks": "assets/stocks",
 };
 
-const ASSETS_BASE_DIR = path.resolve("assets");
-const EQUITY_ASSETS_ROOT = path.join("assets/equities", "US");
-const EQUITY_FLAGS_ROOT = path.join("assets/equities", "flags");
+const ASSETS_BASE_DIR = resolve("assets");
+const EQUITY_ASSETS_ROOT = join("assets/equities", "US");
+const EQUITY_FLAGS_ROOT = join("assets/equities", "flags");
 const TOKEN_ASSETS_ROOT = "assets/tokens";
 const EQUITY_LOGO_ALIASES: Record<string, string> = {
   "US:CON": "CONCENTRA",
@@ -79,8 +92,8 @@ const EQUITY_LOGO_ALIASES: Record<string, string> = {
 const buildAllowedAssetRoots = (): Map<string, string> => {
   const roots = new Map<string, string>();
   const register = (relativeDir: string) => {
-    const resolved = path.resolve(relativeDir);
-    if (resolved.startsWith(ASSETS_BASE_DIR + path.sep) && existsSync(resolved)) {
+    const resolved = resolve(relativeDir);
+    if (resolved.startsWith(ASSETS_BASE_DIR + sep) && existsSync(resolved)) {
       roots.set(resolved, resolved);
     }
   };
@@ -91,13 +104,13 @@ const buildAllowedAssetRoots = (): Map<string, string> => {
   register(EQUITY_ASSETS_ROOT);
   register(EQUITY_FLAGS_ROOT);
   register(TOKEN_ASSETS_ROOT);
-  register(path.join(TOKEN_ASSETS_ROOT, "gecko"));
+  register(join(TOKEN_ASSETS_ROOT, "gecko"));
 
-  const resolvedTokensRoot = path.resolve(TOKEN_ASSETS_ROOT);
-  if (resolvedTokensRoot.startsWith(ASSETS_BASE_DIR + path.sep) && existsSync(resolvedTokensRoot)) {
+  const resolvedTokensRoot = resolve(TOKEN_ASSETS_ROOT);
+  if (resolvedTokensRoot.startsWith(ASSETS_BASE_DIR + sep) && existsSync(resolvedTokensRoot)) {
     for (const entry of readdirSync(resolvedTokensRoot, { withFileTypes: true })) {
       if (entry.isDirectory() && NUMERIC_CHAIN_ID_PATTERN.test(entry.name)) {
-        register(path.join(TOKEN_ASSETS_ROOT, entry.name));
+        register(join(TOKEN_ASSETS_ROOT, entry.name));
       }
     }
   }
@@ -118,34 +131,25 @@ const getAssetDirectoryIndex = (assetsRoot: string): AssetDirectoryIndex | null 
   if (typeof assetsRoot !== "string" || assetsRoot.length === 0) {
     return null;
   }
-  const canonicalRoot = ALLOWED_ASSET_ROOTS.get(path.resolve(assetsRoot));
-  if (!canonicalRoot || !canonicalRoot.startsWith(ASSETS_BASE_DIR + path.sep)) {
+  const canonicalRoot = ALLOWED_ASSET_ROOTS.get(resolve(assetsRoot));
+  if (!canonicalRoot) {
     return null;
   }
   const cached = assetDirectoryIndex.get(canonicalRoot);
   if (cached !== undefined) {
-    // Refresh LRU order
-    assetDirectoryIndex.delete(canonicalRoot);
-    assetDirectoryIndex.set(canonicalRoot, cached);
     return cached;
   }
 
   const stems = new Map<string, string>();
   const files = new Set<string>();
-  for (const file of readdirSync(canonicalRoot)) {
-    const resolvedFile = path.resolve(canonicalRoot, file);
-    if (!resolvedFile.startsWith(canonicalRoot + path.sep)) continue;
+  for (const entry of readdirSync(canonicalRoot, { withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = entry.name;
+    const resolvedFile = resolve(canonicalRoot, file);
     files.add(file);
     const dotIndex = file.lastIndexOf(".");
     const stem = (dotIndex > 0 ? file.slice(0, dotIndex) : file).toLowerCase();
     stems.set(stem, resolvedFile);
-  }
-
-  if (assetDirectoryIndex.size >= MAX_DIRECTORY_INDEX_ENTRIES) {
-    const oldestKey = assetDirectoryIndex.keys().next().value;
-    if (oldestKey !== undefined) {
-      assetDirectoryIndex.delete(oldestKey);
-    }
   }
 
   const entry: AssetDirectoryIndex = { root: canonicalRoot, stems, files };
@@ -157,7 +161,7 @@ export const getAssetDirectoryIndexSize = (): number => assetDirectoryIndex.size
 
 export const isSafePathSegment = (value: string): boolean => {
   if (typeof value !== "string" || value.length === 0 || value.length > 256) return false;
-  if (value === "." || value === ".." || value.includes("..")) return false;
+  if (value.startsWith(".") || value.includes("..")) return false;
   if (/[\\/\x00-\x1f\x7f]/.test(value)) return false;
   if (ENCODED_TRAVERSAL_PATTERN.test(value)) return false;
   return SAFE_SEGMENT_CHARS.test(value);
@@ -171,7 +175,7 @@ export const hasLocalAsset = (src: string, assetsRoot: string): boolean => {
   return index.stems.has(normalized) || index.files.has(src);
 };
 
-export interface ResizeParams {
+interface ResizeParams {
   width: number | undefined;
   height: number | undefined;
   fit: keyof FitEnum;
@@ -229,8 +233,16 @@ export function extractParams(req: Request): ResizeParams {
   return parseResizeParams(searchParams);
 }
 
-export const resizeImageBuffer = async (params: ResizeParams, buffer: Buffer) => {
+export const resizeImageBuffer = async (params: ResizeParams, rawBuffer: Buffer | Uint8Array) => {
   assertValidResizeParams(params);
+  const buffer = Buffer.isBuffer(rawBuffer)
+    ? rawBuffer
+    : rawBuffer instanceof Uint8Array
+    ? Buffer.from(rawBuffer.buffer, rawBuffer.byteOffset, rawBuffer.byteLength)
+    : null;
+  if (!buffer) {
+    throw new InvalidResizeParamsError("Image input must be a Buffer or Uint8Array");
+  }
   const { width, height, fit, format } = params;
   const isGIF = buffer.subarray(0, 3).toString("ascii") === "GIF";
   const sharpTransforms = isGIF
@@ -376,18 +388,7 @@ const handleAssetImageResize = async (
       .send("BAD REQUEST");
   }
 
-  let resizeParams: ResizeParams;
-  try {
-    resizeParams = extractParams(req);
-  } catch {
-    return res
-      .status(400)
-      .set({
-        "Cache-Control": MAX_AGE_1_YEAR,
-        "CDN-Cache-Control": MAX_AGE_1_YEAR,
-      })
-      .send("BAD REQUEST");
-  }
+  const resizeParams = extractParams(req);
 
   let _contentType: string;
   let _payload: Buffer;
@@ -454,10 +455,12 @@ export const handleEquityImageResize = async (req: Request, res: Response) => {
     });
   } catch (err) {
     console.error("[error] [handleEquityImageResize] %s", sanitizeLogValue(req.url), err);
-    return res
-      .status(500)
-      .set({ "Cache-Control": MAX_AGE_10_MINUTES, "CDN-Cache-Control": MAX_AGE_10_MINUTES })
-      .send("ERROR");
+    if (!res.headersSent) {
+      return res
+        .status(500)
+        .set({ "Cache-Control": MAX_AGE_10_MINUTES, "CDN-Cache-Control": MAX_AGE_10_MINUTES })
+        .send("ERROR");
+    }
   }
 };
 
@@ -481,10 +484,12 @@ export const handleEquityCountryFlagResize = async (req: Request, res: Response)
     });
   } catch (err) {
     console.error("[error] [handleEquityCountryFlagResize] %s", sanitizeLogValue(req.url), err);
-    return res
-      .status(500)
-      .set({ "Cache-Control": MAX_AGE_10_MINUTES, "CDN-Cache-Control": MAX_AGE_10_MINUTES })
-      .send("ERROR");
+    if (!res.headersSent) {
+      return res
+        .status(500)
+        .set({ "Cache-Control": MAX_AGE_10_MINUTES, "CDN-Cache-Control": MAX_AGE_10_MINUTES })
+        .send("ERROR");
+    }
   }
 };
 
@@ -522,10 +527,12 @@ export const handleImageResize = async (req: Request, res: Response) => {
     });
   } catch (err) {
     console.error("[error] [handleImageResize] %s", sanitizeLogValue(req.url), err);
-    return res
-      .status(500)
-      .set({ "Cache-Control": MAX_AGE_10_MINUTES, "CDN-Cache-Control": MAX_AGE_10_MINUTES })
-      .send("ERROR");
+    if (!res.headersSent) {
+      return res
+        .status(500)
+        .set({ "Cache-Control": MAX_AGE_10_MINUTES, "CDN-Cache-Control": MAX_AGE_10_MINUTES })
+        .send("ERROR");
+    }
   }
 };
 
@@ -533,14 +540,7 @@ export function getSrcPath(src: string, assetsRoot: string): string | null {
   if (!isSafePathSegment(src)) return null;
   const index = getAssetDirectoryIndex(assetsRoot);
   if (!index) return null;
-  const matched =
-    index.stems.get(src.toLowerCase()) ?? (index.files.has(src) ? path.resolve(index.root, src) : null);
-  if (!matched) return null;
-  const resolved = path.resolve(matched);
-  if (!resolved.startsWith(index.root + path.sep) || !resolved.startsWith(ASSETS_BASE_DIR + path.sep)) {
-    return null;
-  }
-  return resolved;
+  return index.stems.get(src.toLowerCase()) ?? (index.files.has(src) ? resolve(index.root, src) : null);
 }
 
 export const getRemoteImageBuffer = async (src: string): Promise<{ buffer: Buffer; format: string } | null> => {
@@ -564,11 +564,11 @@ export const getRemoteImageBuffer = async (src: string): Promise<{ buffer: Buffe
       );
       return null;
     }
-    const metadata = await sharp(buffer, SHARP_INPUT_OPTIONS).metadata();
-    if (!metadata.format || !ALLOWED_RASTER_FORMATS.has(metadata.format)) {
+    const format = await detectAllowedRasterFormat(buffer);
+    if (!format) {
       return null;
     }
-    return { buffer, format: metadata.format };
+    return { buffer, format };
   } catch (error) {
     console.error("[error] [getImage]", error);
     return null;
@@ -581,7 +581,7 @@ export const getImage = async (src: string, assetsRoot?: string) => {
       return null;
     }
     const srcPath = getSrcPath(src, assetsRoot);
-    if (!srcPath || !srcPath.startsWith(ASSETS_BASE_DIR + path.sep)) {
+    if (!srcPath) {
       return null;
     }
     const image = sharp(srcPath, SHARP_INPUT_OPTIONS);

@@ -1,17 +1,19 @@
-import fs from "fs";
-import express, { Request, Response, NextFunction } from "express";
+import { readFileSync } from "fs";
+import type { Request, Response, NextFunction } from "express";
 import { rateLimit } from "express-rate-limit";
-import * as Sentry from "@sentry/node";
+import { init as sentryInit, Handlers as sentryHandlers } from "@sentry/node";
 import { config } from "dotenv";
 config();
 
-import rootHandler from "./routes";
-import purgeHandler from "./routes/purge";
-import tokensHandler, { geckoTokensHandler } from "./routes/icons/tokens";
-import fetchAndStoreTokensHandler from "./routes/icons/fetch-and-store-tokens";
+import { rootHandler } from "./routes";
+import { purgeHandler } from "./routes/purge";
+import { tokensHandler, geckoTokensHandler } from "./routes/icons/tokens";
+import { fetchAndStoreTokensHandler } from "./routes/icons/fetch-and-store-tokens";
 import { handleEquityCountryFlagResize, handleEquityImageResize, handleImageResize } from "./utils/image-resize";
 import { MAX_AGE_1_YEAR, MAX_AGE_4_HOURS } from "./utils/cache-control-helper";
 import { sanitizeLogValue } from "./utils/admin-auth";
+
+const express: typeof import("express") = require("express");
 
 const app = express();
 app.disable("x-powered-by");
@@ -23,12 +25,12 @@ const adminRateLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-Sentry.init({ dsn: process.env.SENTRY_DSN });
+sentryInit({ dsn: process.env.SENTRY_DSN });
 
-app.use(Sentry.Handlers.requestHandler());
+app.use(sentryHandlers.requestHandler());
 
 const logger = (req: Request, res: Response, next: NextFunction) => {
-  const ip = sanitizeLogValue(req.socket.remoteAddress ?? "unknown");
+  const ip = sanitizeLogValue(req.socket?.remoteAddress ?? "unknown");
   const method = sanitizeLogValue(req.method);
   const url = sanitizeLogValue(req.url);
   const start = Date.now();
@@ -62,7 +64,7 @@ app.get("/icons/tokens/:chainId/:tokenAddress", tokensHandler);
 let notFoundBuffer: Buffer | null = null;
 const getNotFoundBuffer = () => {
   if (!notFoundBuffer) {
-    notFoundBuffer = fs.readFileSync("./assets/notfound.png");
+    notFoundBuffer = readFileSync("./assets/notfound.png");
   }
   return notFoundBuffer;
 };
@@ -92,7 +94,7 @@ app.all("*", (_: Request, res: Response) => {
     .send("NOT FOUND");
 });
 
-app.use(Sentry.Handlers.errorHandler());
+app.use(sentryHandlers.errorHandler());
 
 app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
   if (res.headersSent) {
@@ -107,6 +109,9 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
   }
   if (status === 413) {
     return res.status(413).type("text/plain").send("PAYLOAD TOO LARGE");
+  }
+  if (status === 415) {
+    return res.status(415).type("text/plain").send("UNSUPPORTED MEDIA TYPE");
   }
   return res.status(500).type("text/plain").send("ERROR");
 });

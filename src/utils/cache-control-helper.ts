@@ -1,6 +1,8 @@
+const MAX_INTERVAL_SECONDS = 2_147_483_647;
+
 export const ttlForEveryIntervalOf = (seconds: number) => {
-  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 1) {
-    throw new RangeError("Interval seconds must be a finite number >= 1");
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 1 || seconds > MAX_INTERVAL_SECONDS) {
+    throw new RangeError(`Interval seconds must be a finite number between 1 and ${MAX_INTERVAL_SECONDS}`);
   }
   const interval = Math.floor(seconds);
   const now = Math.floor(Date.now() / 1000);

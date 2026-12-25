@@ -31,24 +31,29 @@ export function createIcon(definition: IconDefinition): IconComponent {
   const defaultStroke = definition.strokeWidth ?? ICON_STROKE_WIDTH;
   function Icon({size = 24, width = size, height = size, color = '#000000', fill = 'none',
     strokeWidth = defaultStroke, strokeLinecap = 'round', strokeLinejoin = 'round', absoluteStrokeWidth = false,
-    style, accessibilityLabel, accessible = !!accessibilityLabel, ...props}: IconProps) {
+    style, accessibilityLabel, accessible = !!accessibilityLabel, ...props}: IconProps = {}) {
     if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) return null;
     const resolvedColor = color ?? '#000000';
     const resolvedFill = fill ?? 'none';
+    const resolvedStrokeWidth = strokeWidth ?? defaultStroke;
+    const resolvedStroke = absoluteStrokeWidth ? resolvedStrokeWidth * 24 / Math.min(width, height) : resolvedStrokeWidth;
     // Native tint respects the host's React Native color space (including iOS P3).
     // On iOS Expo rasterizes tinted SVGs at the view size; the source stays vector.
     // Explicit two-color fills use SVG paint instead.
     const tinted = resolvedFill === 'none' || resolvedFill === 'currentColor' || resolvedFill === resolvedColor;
-    const resolvedStroke = absoluteStrokeWidth ? strokeWidth * 24 / Math.min(width, height) : strokeWidth;
-    if (!Number.isFinite(resolvedStroke) || resolvedStroke < 0) return null;
-    const source = resolveIconSource(
-      definition,
-      tinted ? '#000000' : resolvedColor,
-      tinted && resolvedFill !== 'none' ? '#000000' : resolvedFill,
-      resolvedStroke,
-      strokeLinecap,
-      strokeLinejoin,
-    );
+    let source;
+    try {
+      source = resolveIconSource(
+        definition,
+        tinted ? '#000000' : resolvedColor,
+        tinted && resolvedFill !== 'none' ? '#000000' : resolvedFill,
+        resolvedStroke,
+        strokeLinecap ?? 'round',
+        strokeLinejoin ?? 'round',
+      );
+    } catch {
+      return null;
+    }
     const layoutStyle = boxStyle(width, height);
     return createElement(Image, {
       accessible, accessibilityLabel, accessibilityRole: accessible ? 'image' : undefined,

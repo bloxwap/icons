@@ -4,7 +4,9 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../out', import.meta.url));
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
-const port = Number(process.env.PORT ?? 3918);
+const rawPort = process.env.PORT?.trim();
+const parsedPort = rawPort ? Number(rawPort) : 3918;
+const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 3918;
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.xml': 'application/xml', '.txt': 'text/plain' };
 const server = createServer(async (request, response) => {
   try {

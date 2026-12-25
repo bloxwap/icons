@@ -146,7 +146,7 @@ export const compileTokenList = async (): Promise<TokenList> => {
   const setLogo = (chainId: unknown, address: unknown, logoURI: unknown) => {
     if (
       typeof chainId !== "number" ||
-      !Number.isInteger(chainId) ||
+      !Number.isSafeInteger(chainId) ||
       chainId < 0 ||
       typeof address !== "string" ||
       address.length === 0 ||

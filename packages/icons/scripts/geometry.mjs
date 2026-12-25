@@ -3,6 +3,7 @@ import {optimize} from 'svgo';
 const tags = new Set(['path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
 const attributes = new Set(['d', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height', 'points', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill-rule', 'clip-rule', 'pathLength', 'stroke-dasharray']);
 const numberPattern = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g;
+const xmlControl = /[\x00-\x08\x0B\x0C\x0E-\x1F]/;
 const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
 
 // Convert line/polyline/polygon to path so SVGO's mergePaths can combine them,
@@ -35,7 +36,7 @@ const convertLinesToPath = {
 };
 
 export function optimizeIcon(icon, optimizer = optimize) {
-  if (!icon || typeof icon !== 'object' || !Array.isArray(icon.nodes)) {
+  if (!icon || typeof icon !== 'object' || !Array.isArray(icon.nodes) || icon.nodes.length === 0) {
     throw new Error(`Unsupported geometry in ${icon?.name}`);
   }
   const strokeWidth = icon.strokeWidth ?? 2;
@@ -52,7 +53,11 @@ export function optimizeIcon(icon, optimizer = optimize) {
       !attrs ||
       typeof attrs !== 'object' ||
       Array.isArray(attrs) ||
-      Object.keys(attrs).some(key => !attributes.has(key))
+      Object.entries(attrs).some(
+        ([key, value]) =>
+          !attributes.has(key) ||
+          (typeof value === 'string' ? xmlControl.test(value) : typeof value !== 'number' || !Number.isFinite(value)),
+      )
     ) {
       throw new Error(`Unsupported geometry in ${icon.name}`);
     }
@@ -70,12 +75,21 @@ export function optimizeIcon(icon, optimizer = optimize) {
     }}},
     {name: 'capture-geometry', fn: () => ({root: {exit(root) {
       const svg = root.children.find(node => node.name === 'svg');
+      if (!svg) throw new Error(`Missing svg root in ${icon.name}`);
       nodes = svg.children.filter(node => node.type === 'element').map(node => {
         if (!tags.has(node.name)) throw new Error(`Unexpected optimized node ${node.name}`);
+        if (Object.keys(node.attributes).some(key => !attributes.has(key))) {
+          throw new Error(`Unexpected optimized attribute in ${icon.name}`);
+        }
         return [node.name, node.attributes];
       });
     }}})},
   ]}).data;
-  const optimizedBody = optimized.slice(optimized.indexOf('>') + 1, optimized.lastIndexOf('</svg>'));
+  const openEnd = optimized.indexOf('>');
+  const closeStart = optimized.lastIndexOf('</svg>');
+  const optimizedBody = closeStart > openEnd ? optimized.slice(openEnd + 1, closeStart) : '';
+  if (!nodes || nodes.length === 0 || !optimizedBody) {
+    throw new Error(`Empty optimized geometry in ${icon.name}`);
+  }
   return {nodes, body: optimizedBody, svg: optimized};
 }

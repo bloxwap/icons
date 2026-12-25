@@ -96,7 +96,8 @@ export function IconBrowser({
   }, [icons]);
 
   const selected = iconsByName.get(selectedName) ?? hydratedIcons[0];
-  const activeStroke = stroke ?? selected?.strokeWidth ?? 2;
+  const rawStroke = stroke ?? selected?.strokeWidth ?? 2;
+  const activeStroke = typeof rawStroke === 'number' && Number.isFinite(rawStroke) && rawStroke >= 0 ? rawStroke : 2;
 
   const filtered = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -122,12 +123,23 @@ export function IconBrowser({
     };
   }, [selected, color, activeStroke, size]);
 
+  const focusIconTile = useCallback((name: string, options?: FocusOptions) => {
+    const buttons = results.current?.querySelectorAll<HTMLButtonElement>('button[data-icon-name]');
+    if (!buttons) return;
+    for (const button of buttons) {
+      if (button.dataset.iconName === name) {
+        button.focus(options);
+        return;
+      }
+    }
+  }, []);
+
   useEffect(() => {
     const name = pendingFocusName.current;
     if (!name) return;
     pendingFocusName.current = null;
-    results.current?.querySelector<HTMLButtonElement>(`[data-icon-name="${name}"]`)?.focus();
-  }, [limit]);
+    focusIconTile(name);
+  }, [limit, focusIconTile]);
 
   const handleSelect = useCallback((name: string) => {
     setSelectedName(name);
@@ -153,7 +165,8 @@ export function IconBrowser({
       ? svg
       : `import { ${selected.symbol} } from '@bloxwap/icons/${format === 'React' ? 'react' : 'native'}/${selected.name}';\n\n<${selected.symbol}\n  size={${size}}\n  color="${color}"\n  strokeWidth={${activeStroke}}\n/>`;
 
-  const sourceUrl = `${repoBaseUrls[selected.sourceRepo]}/${selected.sourcePath}`;
+  const repoBaseUrl = repoBaseUrls[selected.sourceRepo];
+  const sourceUrl = repoBaseUrl && selected.sourcePath ? `${repoBaseUrl}/${selected.sourcePath}` : '#';
 
   function reset() {
     setQuery('');
@@ -331,9 +344,7 @@ export function IconBrowser({
             className="back-to-icons"
             onClick={() => {
               results.current?.scrollIntoView({ block: 'start' });
-              results.current
-                ?.querySelector<HTMLButtonElement>(`[data-icon-name="${selected.name}"]`)
-                ?.focus({ preventScroll: true });
+              focusIconTile(selected.name, { preventScroll: true });
             }}
           >
             ↑ Back to icons

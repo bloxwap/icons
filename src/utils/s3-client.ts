@@ -10,6 +10,9 @@ import {
   type GetObjectCommandOutput,
 } from "@aws-sdk/client-s3";
 import { withTimeout } from "./async-timeout";
+import { sanitizeLogValue } from "./admin-auth";
+
+const MAX_S3_OBJECT_BYTES = 10 * 1024 * 1024;
 
 const S3_ENDPOINT = process.env.S3_ENDPOINT as string;
 const S3_BUCKET = process.env.S3_BUCKET as string;
@@ -64,7 +67,7 @@ export const doesFileExistInS3 = async (key: string) => {
     if (isNotFoundError(error)) {
       return false;
     }
-    console.error("[error] [S3] [failed to check]", key);
+    console.error("[error] [S3] [failed to check] %s", sanitizeLogValue(key));
     console.error(error);
     return false;
   }
@@ -76,7 +79,7 @@ export const saveFileToS3 = async ({ Key, Body, ContentType }: { Key: string; Bo
     await sendS3Command(command, "S3 put");
     return true;
   } catch (error) {
-    console.error("[error] [S3] [failed to save]", Key);
+    console.error("[error] [S3] [failed to save] %s", sanitizeLogValue(Key));
     console.error(error);
     return false;
   }
@@ -86,10 +89,13 @@ export const getFileFromS3 = async (key: string) => {
   try {
     const command = new GetObjectCommand({ Bucket: S3_BUCKET, Key: key });
     const res = await sendS3Command<GetObjectCommandOutput>(command, "S3 get");
+    if (typeof res.ContentLength === "number" && res.ContentLength > MAX_S3_OBJECT_BYTES) {
+      return null;
+    }
     const data = await withTimeout(res.Body?.transformToByteArray() ?? Promise.resolve(undefined), S3_TIMEOUT_MS, "S3 body");
     const ContentType = res.ContentType;
 
-    if (!data || !ContentType || data.length === 0) {
+    if (!data || !ContentType || data.length === 0 || data.length > MAX_S3_OBJECT_BYTES) {
       return null;
     }
 
@@ -98,7 +104,7 @@ export const getFileFromS3 = async (key: string) => {
     if (isNotFoundError(error)) {
       return null;
     }
-    console.error("[error] [S3] [failed to get]", key);
+    console.error("[error] [S3] [failed to get] %s", sanitizeLogValue(key));
     console.error(error);
     return null;
   }
@@ -110,7 +116,7 @@ export const deleteFileFromS3 = async (key: string) => {
     await sendS3Command(command, "S3 delete");
     return true;
   } catch (error) {
-    console.error("[error] [S3] [failed to delete]", key);
+    console.error("[error] [S3] [failed to delete] %s", sanitizeLogValue(key));
     console.error(error);
     return false;
   }

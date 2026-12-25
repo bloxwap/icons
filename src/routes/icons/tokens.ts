@@ -190,7 +190,7 @@ const getGeckoLogoList = async (): Promise<Record<string, string>> => {
   return geckoLogoListInFlight;
 };
 
-const normalizeGeckoId = (value: string) => value.trim().toLowerCase();
+const normalizeGeckoId = (value: string) => value.toLowerCase();
 
 const GECKO_TOKEN_ASSET_ROOTS = [
   `${TOKEN_ASSETS_ROOT}/${GECKO_TOKEN_ASSETS_SUBDIR}`,
@@ -208,13 +208,9 @@ const hasLocalTokenIcon = (tokenId: string, assetsRoots: string[]) => {
 
 const getLocalTokenIcon = async (tokenId: string, assetsRoots: string[]) => {
   for (const assetsRoot of assetsRoots) {
-    try {
-      if (hasLocalAsset(tokenId, assetsRoot)) {
-        const image = await getImage(tokenId, assetsRoot);
-        if (image) return image;
-      }
-    } catch (error) {
-      continue;
+    if (hasLocalAsset(tokenId, assetsRoot)) {
+      const image = await getImage(tokenId, assetsRoot);
+      if (image) return image;
     }
   }
   return null;
@@ -303,16 +299,15 @@ const resolveChainTokenIcon = async (chainId: string, tokenAddress: string, toke
   } satisfies ResolvedTokenIcon;
 };
 
-const resolveGeckoPlatformTokenIcon = async (geckoId: string) => {
-  const tokenList = await getTokenList();
-  const rawPlatformTokens = getOwn(tokenList.geckoPlatforms, geckoId);
-  const platformTokens = Array.isArray(rawPlatformTokens) ? rawPlatformTokens : [];
-
+const resolveGeckoPlatformTokenIcon = async (
+  platformTokens: Array<{ chainId: number; tokenAddress: string }>,
+  tokenList: TokenList,
+) => {
   for (const platformToken of platformTokens) {
     if (
       !platformToken ||
       typeof platformToken !== "object" ||
-      !Number.isInteger(platformToken.chainId) ||
+      !Number.isSafeInteger(platformToken.chainId) ||
       platformToken.chainId < 0 ||
       typeof platformToken.tokenAddress !== "string" ||
       !isSafePathSegment(platformToken.tokenAddress)
@@ -402,7 +397,7 @@ const serveGeckoTokenIcon = async (req: Request, res: Response, rawGeckoId: stri
       return sendImage(res, cachedPlatform.ContentType, cachedPlatform.Body);
     }
 
-    const platformTokenIcon = await resolveGeckoPlatformTokenIcon(geckoId);
+    const platformTokenIcon = await resolveGeckoPlatformTokenIcon(platformTokens, tokenList);
     if (platformTokenIcon) {
       const resizeParams = extractParams(req);
       const { contentType, payload } = await resizeResolvedTokenIcon(resizeParams, platformTokenIcon);
@@ -456,14 +451,16 @@ export const geckoTokensHandler = async (req: Request, res: Response) => {
 };
 
 // express app handler for route /tokens/:chainId/:tokenAddress
-export default async (req: Request, res: Response) => {
+export const tokensHandler = async (req: Request, res: Response) => {
   try {
     const { chainId, tokenAddress } = req.params;
     if (
       typeof chainId !== "string" ||
       chainId.length > 20 ||
       !chainIdPattern.test(chainId) ||
-      !isSafePathSegment(tokenAddress)
+      !Number.isSafeInteger(Number(chainId)) ||
+      !isSafePathSegment(tokenAddress) ||
+      tokenAddress !== tokenAddress.trim()
     ) {
       return sendBadRequest(res);
     }
@@ -519,7 +516,7 @@ export default async (req: Request, res: Response) => {
         if (cachedPlatform) {
           return sendImage(res, cachedPlatform.ContentType, cachedPlatform.Body);
         }
-        const platformTokenIcon = await resolveGeckoPlatformTokenIcon(geckoId);
+        const platformTokenIcon = await resolveGeckoPlatformTokenIcon(platformTokens, tokenList);
         if (platformTokenIcon) {
           const resizeParams = extractParams(req);
           const { contentType, payload } = await resizeResolvedTokenIcon(resizeParams, platformTokenIcon);
@@ -619,3 +616,5 @@ export default async (req: Request, res: Response) => {
     }
   }
 };
+
+export default tokensHandler;

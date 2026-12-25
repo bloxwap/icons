@@ -44,6 +44,7 @@ export function getIcons(): CatalogIcon[] {
     if (!icon) throw new Error(`Used icon is missing from the generated manifest: ${entry.name}`);
     const svg = readFileSync(resolve(process.cwd(), `../../packages/icons/svg/${icon.name}.svg`), 'utf8');
     const source = entry.sources[0];
+    if (!source) throw new Error(`Used icon is missing source metadata: ${entry.name}`);
     const extraAliases = aliasesBySymbol.get(icon.symbol) ?? [];
     return {
       name: icon.name,

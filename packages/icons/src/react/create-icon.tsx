@@ -12,15 +12,14 @@ const VECTOR_EFFECT = 'var(--bloxwap-icon-vector-effect, none)';
 
 /** Non-overloaded SVG primitive helper to keep typechecking fast and generated modules compact. */
 export function el(tag: string, props: Record<string, string | number>): ReactNode {
-  props.vectorEffect = VECTOR_EFFECT;
-  return createElement(tag, props);
+  return createElement(tag, {...props, vectorEffect: VECTOR_EFFECT});
 }
 
 /** Generated children are created once per module, not mapped on every render. */
 export function createIcon(name: string, geometry: ReactNode, defaultStrokeWidth = 2): IconComponent {
   const baseClassName = `bloxwap-icon bloxwap-icon-${name}`;
   function Icon({size = 24, color = 'currentColor', strokeWidth = defaultStrokeWidth,
-    absoluteStrokeWidth = false, children, className, ...props}: IconProps) {
+    absoluteStrokeWidth = false, children, className, ...props}: IconProps = {}) {
     const named = !!(props['aria-label'] || props['aria-labelledby']);
     const svgProps: SVGProps<SVGSVGElement> = {
       xmlns: 'http://www.w3.org/2000/svg', width: size, height: size,

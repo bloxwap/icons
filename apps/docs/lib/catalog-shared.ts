@@ -27,7 +27,7 @@ export type CompactCatalogIcon = {
 
 const PRO_CHART_PATH_PREFIX = 'packages/chart/assets/icons/';
 
-export function toSymbol(name: string): string {
+function toSymbol(name: string): string {
   return name.replace(/(?:^|-)([a-z0-9])/g, (_, ch: string) => ch.toUpperCase());
 }
 
@@ -64,7 +64,7 @@ export function hydrateCatalogIcon(entry: CompactCatalogIcon): CatalogIcon {
   const isPro = entry.n.startsWith('pro-');
   const collections: Collection[] = entry.c ?? [isPro ? 'pro-chart' : 'bloxwap'];
   const sourceRepo: SourceRepository = entry.r ?? (collections[0] === 'pro-chart' ? 'bloxwap/chart' : 'bloxwap/monorepo');
-  const sourcePath = entry.p ?? `${PRO_CHART_PATH_PREFIX}${entry.n.slice(4)}.svg`;
+  const sourcePath = entry.p ?? (isPro ? `${PRO_CHART_PATH_PREFIX}${entry.n.slice(4)}.svg` : '');
   return {
     name: entry.n,
     symbol: entry.s ?? toSymbol(entry.n),
