@@ -33,7 +33,7 @@ npx expo install expo-image
 
 ## Release status
 
-`@bloxwap/icons@0.1.3` is published on npm as a pre-1.0 release; breaking changes may ship in minor versions until `1.0.0`.
+`@bloxwap/icons@0.1.4` is published on npm as a pre-1.0 release; breaking changes may ship in minor versions until `1.0.0`.
 
 ## Usage
 
