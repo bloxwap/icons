@@ -140,6 +140,7 @@ test("compiles Uniswap, SushiSwap, Canto, 1inch, and CoinGecko sources with norm
     assert.equal(result.geckoPlatforms.dup.length, 1);
   } finally {
     delete tokenListModule.geckoChainsMap["ethereum-alias"];
+    fetchJsonMock = async () => ({});
   }
 });
 
@@ -182,6 +183,7 @@ test("compileTokenList prevents prototype pollution, prototype-chain chainId loo
           { chainId: "constructor", address: "polluted2", logoURI: "https://assets.coingecko.com/evil.png" },
           { chainId: -1, address: "0xneg", logoURI: "https://assets.coingecko.com/neg.png" },
           { chainId: 1.5, address: "0xfloat", logoURI: "https://assets.coingecko.com/float.png" },
+          { chainId: 1e25, address: "0xunsafe", logoURI: "https://assets.coingecko.com/unsafe.png" },
           { chainId: 1, address: "__proto__", logoURI: "https://assets.coingecko.com/proto.png" },
           { chainId: 1, address: "constructor", logoURI: "https://assets.coingecko.com/ctor.png" },
           { chainId: 1, address: "0x1", logoURI: 12345 },
@@ -224,6 +226,7 @@ test("compileTokenList prevents prototype pollution, prototype-chain chainId loo
   assert.equal(result.geckoPlatforms.c2, undefined);
   assert.equal(result.gecko.c1, "https://assets.coingecko.com/c1.png");
   assert.equal(result.gecko.c2, undefined);
+  fetchJsonMock = async () => ({});
 });
 
 test("cache-control helpers compute interval TTLs, reject invalid intervals, and export standard headers", () => {
@@ -231,7 +234,7 @@ test("cache-control helpers compute interval TTLs, reject invalid intervals, and
   assert(Number.isInteger(ttl) && ttl >= 1 && ttl <= 3600);
   const floored = cacheControl.ttlForEveryIntervalOf(10.7);
   assert(Number.isInteger(floored) && floored >= 1 && floored <= 10);
-  for (const invalid of [0, -10, 0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, "3600"]) {
+  for (const invalid of [0, -10, 0.5, 2_147_483_648, 1e25, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, "3600"]) {
     assert.throws(() => cacheControl.ttlForEveryIntervalOf(invalid), RangeError, `expected RangeError for ${String(invalid)}`);
   }
   assert.equal(cacheControl.MAX_AGE_1_YEAR, "public, max-age=31536000");

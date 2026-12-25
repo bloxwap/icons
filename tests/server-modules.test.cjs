@@ -88,12 +88,13 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       err => err instanceof asyncTimeout.TimeoutError && err.name === "TimeoutError" && /slow timed out after 5ms/.test(err.message),
     );
 
-  // IPv4 and IPv6 private/reserved SSRF range checks
+  // IPv4 and IPv6 private/reserved SSRF range checks (including uncompressed IPv6 and IPv4 zone IDs)
   for (const blockedIp of [
     "0.0.0.0",
     "10.0.0.1",
     "100.64.0.1",
     "127.0.0.1",
+    "8.8.8.8%eth0",
     "169.254.169.254",
     "172.16.0.1",
     "192.0.0.1",
@@ -113,6 +114,7 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
     "64:ff9b::1",
     "100::1",
     "2001:db8::1",
+    "2001:0db8:0000:0000:0000:0000:0000:0001",
     "2001::1",
     "2002:c0a8:101::1",
     "fc00::1",
@@ -134,7 +136,13 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
   ]) {
     assert.equal(asyncTimeout.isPrivateOrReservedIp(blockedIp), true, `expected blocked: ${blockedIp}`);
   }
-  for (const publicIp of ["1.1.1.1", "93.184.215.14", "2606:4700:4700::1111", "::ffff:1.1.1.1"]) {
+  for (const publicIp of [
+    "1.1.1.1",
+    "93.184.215.14",
+    "2606:4700:4700::1111",
+    "2606:4700:4700:0000:0000:0000:0000:1111",
+    "::ffff:1.1.1.1",
+  ]) {
     assert.equal(asyncTimeout.isPrivateOrReservedIp(publicIp), false, `expected public: ${publicIp}`);
   }
 
@@ -195,6 +203,32 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       { hello: "world" },
     );
 
+    // Default DNS lookup path (no custom lookup option)
+    const dnsPromises = require("node:dns").promises;
+    const origLookup = dnsPromises.lookup;
+    dnsPromises.lookup = async () => [{ address: "93.184.215.14" }];
+    try {
+      assert.deepEqual(
+        await asyncTimeout.fetchJsonWithTimeout("https://example.com/default-dns.json", TEST_TIMEOUT_MS),
+        { hello: "world" },
+      );
+    } finally {
+      dnsPromises.lookup = origLookup;
+    }
+
+    // Invalid timeoutMs values are rejected with RangeError
+    for (const badTimeout of [Number.NaN, 0, -1, Number.POSITIVE_INFINITY, 2_147_483_648, "100"]) {
+      await assert.rejects(asyncTimeout.withTimeout(Promise.resolve("ok"), badTimeout, "bad"), RangeError);
+      await assert.rejects(
+        asyncTimeout.fetchJsonWithTimeout("https://example.com/data.json", badTimeout, { lookup: publicLookup }),
+        RangeError,
+      );
+      await assert.rejects(
+        asyncTimeout.fetchBufferWithTimeout("https://example.com/img.png", badTimeout, { lookup: publicLookup }),
+        RangeError,
+      );
+    }
+
     // Streamed JSON response
     globalThis.fetch = async () => ({
       ok: true,
@@ -213,11 +247,20 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       { streamed: true },
     );
 
-    // Non-ok JSON response
+    // Non-ok JSON response (with and without rejecting body.cancel)
     globalThis.fetch = async () => ({ ok: false, status: 503 });
     await assert.rejects(
       asyncTimeout.fetchJsonWithTimeout("https://example.com/fail", TEST_TIMEOUT_MS, { lookup: publicLookup }),
       /Request failed with 503/,
+    );
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 502,
+      body: { cancel: () => Promise.reject(new Error("cancel fail")) },
+    });
+    await assert.rejects(
+      asyncTimeout.fetchJsonWithTimeout("https://example.com/fail2", TEST_TIMEOUT_MS, { lookup: publicLookup }),
+      /Request failed with 502/,
     );
 
     // JSON response enforces maxBytes across json-only, text-only, and arrayBuffer mocks
@@ -311,9 +354,11 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
     assert.equal(bufOk.responseUrl, "https://example.com/img.png");
     assert.deepEqual(bufOk.buffer, Buffer.from([1, 2, 3]));
 
-    // Public IP literal skips DNS lookup and succeeds
+    // Public IPv4 and bracketed IPv6 literals skip DNS lookup and succeed
     const ipBufOk = await asyncTimeout.fetchBufferWithTimeout("https://1.1.1.1/img.png", TEST_TIMEOUT_MS);
     assert.equal(ipBufOk.ok, true);
+    const ipv6BufOk = await asyncTimeout.fetchBufferWithTimeout("https://[2606:4700:4700::1111]/img.png", TEST_TIMEOUT_MS);
+    assert.equal(ipv6BufOk.ok, true);
 
     // SSRF DNS rejection (private IP and empty DNS)
     await assert.rejects(
@@ -325,12 +370,13 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       /no addresses/,
     );
 
-    // Content-Length cap enforcement
+    // Content-Length cap enforcement (including rejecting body.cancel)
     globalThis.fetch = async () => ({
       ok: true,
       status: 200,
       url: "https://example.com/big.png",
       headers: new Headers({ "content-type": "image/png", "content-length": "99999999" }),
+      body: { cancel: () => Promise.reject(new Error("cancel fail")) },
       arrayBuffer: async () => new ArrayBuffer(0),
     });
     await assert.rejects(
@@ -338,19 +384,27 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       /maximum allowed size/,
     );
 
-    // Streamed body byte cap enforcement
+    // Streamed body byte cap enforcement (including empty chunk skip & rejecting reader.cancel)
     globalThis.fetch = async () => ({
       ok: true,
       status: 200,
       url: "https://example.com/stream-big.png",
       headers: new Headers({ "content-type": "image/png" }),
-      body: new ReadableStream({
-        start(controller) {
-          controller.enqueue(new Uint8Array(10));
-          controller.enqueue(new Uint8Array(10));
-          controller.close();
+      body: {
+        getReader() {
+          let step = 0;
+          return {
+            async read() {
+              step++;
+              if (step === 1) return { done: false, value: undefined };
+              if (step === 2) return { done: false, value: new Uint8Array(10) };
+              return { done: false, value: new Uint8Array(10) };
+            },
+            cancel: () => Promise.reject(new Error("reader cancel fail")),
+            releaseLock() {},
+          };
         },
-      }),
+      },
     });
     await assert.rejects(
       asyncTimeout.fetchBufferWithTimeout("https://example.com/stream-big.png", TEST_TIMEOUT_MS, { lookup: publicLookup, maxBytes: 15 }),
@@ -370,12 +424,13 @@ test("async-timeout handles success, timeout, JSON fetches, buffer fetches, and 
       /maximum allowed size/,
     );
 
-    // Non-ok buffer response
+    // Non-ok buffer response (with and without rejecting body.cancel)
     globalThis.fetch = async () => ({
       ok: false,
       status: 404,
       url: "https://example.com/missing.png",
       headers: new Headers(),
+      body: { cancel: () => Promise.reject(new Error("buf cancel fail")) },
     });
     const bufMiss = await asyncTimeout.fetchBufferWithTimeout("https://example.com/missing.png", TEST_TIMEOUT_MS, { lookup: publicLookup });
     assert.equal(bufMiss.ok, false);
@@ -448,6 +503,19 @@ test("s3-client handles head, put, get, delete, 404 variants, empty bodies, and 
       Body: { transformToByteArray: async () => new Uint8Array(0) },
     });
     assert.equal(await s3Client.getFileFromS3("k"), null);
+
+    s3SendMock = async () => ({
+      ContentType: "image/webp",
+      ContentLength: 10 * 1024 * 1024 + 1,
+      Body: { transformToByteArray: async () => { throw new Error("should not read oversized object"); } },
+    });
+    assert.equal(await s3Client.getFileFromS3("k-too-big-header"), null);
+
+    s3SendMock = async () => ({
+      ContentType: "image/webp",
+      Body: { transformToByteArray: async () => new Uint8Array(10 * 1024 * 1024 + 1) },
+    });
+    assert.equal(await s3Client.getFileFromS3("k-too-big-body"), null);
 
     s3SendMock = async () => ({
       Body: { transformToByteArray: async () => Uint8Array.from([1]) },
@@ -542,17 +610,25 @@ test("root and purge routes enforce auth, validate input, purge caches, and repo
       assert.equal(res.body, "MISSING URL");
     }
 
-    // Non-string, empty-string, null-prototype, or oversized (>30) urls are rejected with 400 without calling Cloudflare
+    // Non-string, empty, non-https, credentialed, whitespace-padded, sparse, or oversized urls are rejected with 400
     let cfCalledForBad = false;
     purgeCloudflareCacheMock = async () => {
       cfCalledForBad = true;
       return true;
     };
+    const sparseUrls = new Array(2);
+    sparseUrls[0] = "https://icons.llamao.fi/a";
     for (const badUrls of [
       [null, 123, {}],
       [Object.create(null)],
       [""],
       ["   "],
+      ["not-a-url"],
+      ["http://icons.llamao.fi/a"],
+      ["https://user:pass@icons.llamao.fi/a"],
+      [" https://icons.llamao.fi/a "],
+      [`https://icons.llamao.fi/${"a".repeat(2040)}`],
+      sparseUrls,
       Array.from({ length: 31 }, (_, i) => `https://icons.llamao.fi/${i}`),
     ]) {
       const res = mockRes();
@@ -562,21 +638,24 @@ test("root and purge routes enforce auth, validate input, purge caches, and repo
     }
     assert.equal(cfCalledForBad, false);
 
-    // sanitizeLogValue safely handles null-prototype objects and throwing toString()
+    // sanitizeLogValue safely handles null/undefined, null-prototype objects, and throwing toString()
     const { sanitizeLogValue } = require(path.join(distRoot, "utils", "admin-auth.js"));
+    assert.equal(sanitizeLogValue(null), "");
+    assert.equal(sanitizeLogValue(undefined), "");
     assert.equal(sanitizeLogValue(Object.create(null)), "[unstringifiable]");
     assert.equal(sanitizeLogValue({ toString: null, valueOf: null }), "[unstringifiable]");
     assert.equal(sanitizeLogValue({ toString() { throw new Error("boom"); } }), "[unstringifiable]");
 
-    // Success (with a null cache key filtered out)
+    // Success (with a null cache key filtered out, e.g., root path URL)
     const deletedKeys = [];
     deleteFileFromS3AndCacheMock = async key => {
       deletedKeys.push(key);
       return true;
     };
+    getCacheKeyFromUrlMock = url => (url.endsWith("/") ? null : `key:${url}`);
     purgeCloudflareCacheMock = async () => true;
     const okRes = mockRes();
-    await purgeRoute({ headers: authHeaders, body: { urls: ["https://icons.llamao.fi/a", "invalid"] } }, okRes);
+    await purgeRoute({ headers: authHeaders, body: { urls: ["https://icons.llamao.fi/a", "https://icons.llamao.fi/"] } }, okRes);
     assert.equal(okRes.statusCode, 200);
     assert.equal(okRes.body, "DONE");
     assert.deepEqual(deletedKeys, ["key:https://icons.llamao.fi/a"]);
@@ -600,13 +679,16 @@ test("root and purge routes enforce auth, validate input, purge caches, and repo
     errorCalls.length = 0;
     purgeCloudflareCacheMock = async () => { throw new Error("cf boom"); };
     const throwRes = mockRes();
-    await purgeRoute({ headers: authHeaders, body: { urls: ["https://icons.llamao.fi/%j\r\nforged"] } }, throwRes);
+    await purgeRoute({ headers: authHeaders, body: { urls: ["https://icons.llamao.fi/%j%0d%0aforged"] } }, throwRes);
     assert.equal(throwRes.statusCode, 500);
     assert.equal(throwRes.body, "ERROR");
     assert.equal(errorCalls[0][0], "[error] [purge] %s");
     assert(!String(errorCalls[0][1]).includes("\n"));
     assert(errorCalls[0][2] instanceof Error);
   } finally {
+    deleteFileFromS3AndCacheMock = async () => true;
+    purgeCloudflareCacheMock = async () => true;
+    getCacheKeyFromUrlMock = url => (url.startsWith("https://") ? `key:${url}` : null);
     console.error = origError;
     console.log = origLog;
     if (origAdmin === undefined) delete process.env.ADMIN_AUTH;

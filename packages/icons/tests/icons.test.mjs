@@ -24,7 +24,7 @@ registerHooks({
 
 const icons = await import('../dist/react/index.js');
 const native = await import('../dist/native/index.js');
-const {createIcon: createReactIcon} = await import('../dist/react/create-icon.js');
+const {createIcon: createReactIcon, el: createReactEl} = await import('../dist/react/create-icon.js');
 const {createIcon: createNativeIcon} = await import('../dist/native/create-icon.js');
 const {toSvg, toDataUri} = await import('../dist/core/index.js');
 const {iconSource, resolveIconSource} = await import('../dist/native/source.js');
@@ -87,6 +87,11 @@ test('decorative and named web icons have distinct accessibility semantics, chil
   const customReactIcon = createReactIcon('custom', createElement('path', {d: 'M0 0'}));
   assert.equal(customReactIcon.displayName, 'customIcon');
   assert.match(renderToStaticMarkup(createElement(customReactIcon)), /stroke-width="2"/);
+
+  // Calling a generated React icon with no arguments or el() with frozen props does not crash
+  assert.match(renderToStaticMarkup(icons.Check()), /bloxwap-icon-check/);
+  const frozenNode = createReactEl('path', Object.freeze({d: 'M0 0'}));
+  assert.equal(frozenNode.props.vectorEffect, 'var(--bloxwap-icon-vector-effect, none)');
 });
 
 test('all aliases share their canonical component rather than duplicating artwork', () => {
@@ -136,6 +141,17 @@ test('serialization preserves paint, escapes all XML attribute entities, and rej
   const coerced = toSvg(check, {color: {toString: () => '<x>'}, fill: null});
   assert.match(coerced, /color="&lt;x&gt;" fill="none" stroke="&lt;x&gt;"/);
   assert.match(toSvg(check, {color: null}), /color="currentColor"/);
+  assert.match(toSvg(check, {color: Object.create(null), fill: Symbol('x')}), /color="" fill="Symbol\(x\)"/);
+
+  // XML 1.0 illegal C0 control characters are stripped so XML/SVG parsers (Sharp/librsvg) never crash
+  const withControls = toSvg(check, {color: '#000000\x00\x01\x08\x0b\x0c\x0e\x1f', fill: 'none\x00'});
+  assert.match(withControls, /color="#000000" fill="none" stroke="#000000"/);
+
+  // Invalid definitions and non-number strokeWidth are rejected cleanly
+  for (const badDef of [null, undefined, {}, {name: 'x'}, {name: 'x', body: null}, {name: 'x', body: 123}]) {
+    assert.throws(() => toSvg(badDef), TypeError);
+  }
+  assert.throws(() => toSvg(check, {strokeWidth: '2'}), RangeError);
 });
 
 test('native sources encode ASCII and non-ASCII SVG via btoa and portable base64 fallback', () => {
@@ -184,13 +200,18 @@ test('native sources reuse MRU and non-MRU LRU entries and evict oldest after 25
   for (let i = 0; i < 256; i++) iconSource(check, {color: `rgb(${i % 256},${Math.floor(i / 256)},2)`});
   assert.notEqual(first, iconSource(check, {color: '#ff0000', strokeWidth: 2}));
 
-  // Direct positional helper covers default, custom caps/joins, and non-string/null paint coercion
+  // Direct positional helper covers default, custom caps/joins, and non-string/null/unstringifiable paint coercion
   const customCaps = resolveIconSource(check, '#000000', 'none', 2, 'butt', 'miter');
   assert.match(decodeNativeSvg(customCaps.uri), /stroke-linecap="butt" stroke-linejoin="miter"/);
   assert.equal(resolveIconSource(check, '#000000', 'none', 2, 'round', 'round'), iconSource(check));
   assert.equal(resolveIconSource(check, null, null, 2, 'round', 'round'), iconSource(check));
+  assert.equal(resolveIconSource(check, Object.create(null), Object.create(null), 2, 'round', 'round'), iconSource(check));
   const coercedSource = resolveIconSource(check, {toString: () => '#123'}, {toString: () => '#456'}, 2, 'round', 'round');
   assert.match(decodeNativeSvg(coercedSource.uri), /color="#123" fill="#456"/);
+  assert.throws(() => resolveIconSource(check, '#000000', 'none', '2', 'round', 'round'), RangeError);
+  assert.throws(() => resolveIconSource(check, '#000000', 'none', -1, 'round', 'round'), RangeError);
+  assert.throws(() => resolveIconSource(check, '#000000', 'none', 2, Symbol('cap'), 'round'), RangeError);
+  assert.throws(() => resolveIconSource(check, '#000000', 'none', 2, 'round', Object.create(null)), RangeError);
 });
 
 test('default native sources survive full-catalog rerenders and custom paint churn', async () => {
@@ -260,16 +281,24 @@ test('native icons produce one image view with full tint, fill, dimension, style
   assert.equal(named.props.testID, 'saved');
   assert.match(decodeNativeSvg(named.props.source.uri), /stroke-width="4"/);
 
-  // Invalid dimensions or overflowing/invalid resolved strokeWidth return null
+  // Invalid dimensions, strokeWidth, or stroke caps/joins return null instead of crashing render
   for (const invalid of [
     {size: 0}, {size: -4}, {size: NaN}, {size: Infinity},
     {width: 24, height: 0}, {width: 0, height: 24},
     {width: 24, height: -1}, {width: 24, height: NaN}, {width: 24, height: Infinity},
     {size: 1e-308, absoluteStrokeWidth: true},
-    {strokeWidth: -1}, {strokeWidth: NaN},
+    {strokeWidth: -1}, {strokeWidth: NaN}, {strokeWidth: '2'},
+    {strokeLinecap: 'invalid'}, {strokeLinejoin: 'invalid'},
   ]) {
     assert.equal(native.Check(invalid), null, JSON.stringify(invalid));
   }
+
+  // Calling with no args or null stroke props preserves defaults (never invisible stroke-width="0" or LRU churn)
+  assert.equal(native.Check().type.name, 'Image');
+  const nullStrokeAbs = native.Check({strokeWidth: null, strokeLinecap: null, strokeLinejoin: null, absoluteStrokeWidth: true});
+  assert.equal(nullStrokeAbs.props.source, iconSource(check));
+  const nullProtoColor = native.Check({color: Object.create(null), fill: '#ff0000'});
+  assert.match(decodeNativeSvg(nullProtoColor.props.source.uri), /color="#000000" fill="#ff0000"/);
 
   // Lone UTF-16 surrogates and null color/fill do not crash native rendering
   const surrogateFilled = native.Check({color: '#000000', fill: '\uD800'});

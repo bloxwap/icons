@@ -6,10 +6,26 @@ async function expectNoHorizontalOverflow(page: Page) {
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
-test('browse, customize, copy, and download the catalog', async ({ page, context }) => {
+async function installIsolatedClipboard(page: Page) {
+  await page.addInitScript(() => {
+    let clipboardText = '';
+    const clipboard = {
+      writeText: async (text: string) => {
+        clipboardText = String(text);
+      },
+      readText: async () => clipboardText,
+    };
+    Object.defineProperty(navigator, 'clipboard', {
+      value: clipboard,
+      configurable: true,
+    });
+  });
+}
+
+test('browse, customize, copy, and download the catalog', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await installIsolatedClipboard(page);
   await page.goto('./');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('One library.Every interface.');
   await expect(page.locator('.icon-tile')).toHaveCount(60);
@@ -150,8 +166,8 @@ test('Bloxwap and Pro chart collections match audited usage and preserve chart g
   await expectNoHorizontalOverflow(page);
 });
 
-test('shared controls use Bloxwap fonts, accessible targets, and current install commands', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('shared controls use Bloxwap fonts, accessible targets, and current install commands', async ({ page }) => {
+  await installIsolatedClipboard(page);
   await page.goto('./');
   await expect(page.getByRole('img', { name: 'A selection from the Bloxwap icon collection' })).toBeVisible();
   const action = page.getByRole('link', { name: 'Explore the icons' });

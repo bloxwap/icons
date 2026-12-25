@@ -24,10 +24,11 @@ test('branches, mismatched tags, other packages, and private packages cannot pub
   ]) assert.throws(() => validateRelease(candidate, type, ref));
 });
 test('the CLI validates the tag and writes GitHub outputs when configured', () => {
+  const {version: currentVersion} = JSON.parse(readFileSync(join(repoRoot, 'packages/icons/package.json'), 'utf8'));
   const dir = mkdtempSync(join(tmpdir(), 'icons-release-'));
   const output = join(dir, 'github-output');
   const {GITHUB_OUTPUT: _ignored, ...baseEnv} = process.env;
-  const env = {...baseEnv, GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: 'icons-v0.1.3'};
+  const env = {...baseEnv, GITHUB_REF_TYPE: 'tag', GITHUB_REF_NAME: `icons-v${currentVersion}`};
   try {
     const withoutOutput = spawnSync(process.execPath, ['scripts/release-ui-icons.mjs'], {cwd: repoRoot, encoding: 'utf8', env});
     assert.equal(withoutOutput.status, 0, withoutOutput.stderr);
@@ -36,9 +37,9 @@ test('the CLI validates the tag and writes GitHub outputs when configured', () =
     const withOutput = spawnSync(process.execPath, ['scripts/release-ui-icons.mjs'], {cwd: repoRoot, encoding: 'utf8', env: {...env, GITHUB_OUTPUT: output}});
     assert.equal(withOutput.status, 0, withOutput.stderr);
     const written = readFileSync(output, 'utf8');
-    assert.match(written, /^version=0\.1\.3$/m);
+    assert.equal(written.includes(`version=${currentVersion}\n`), true);
     assert.match(written, /^dist_tag=latest$/m);
-    assert.match(written, /^archive=\.\/artifacts\/bloxwap-icons-0\.1\.3\.tgz$/m);
+    assert.equal(written.includes(`archive=./artifacts/bloxwap-icons-${currentVersion}.tgz\n`), true);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
