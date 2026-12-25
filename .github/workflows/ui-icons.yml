@@ -28,13 +28,20 @@ jobs:
             /*
             !/*/
             /packages/icons/
+            /public/favicon.ico
             /src/
             /tests/
             /scripts/
             /assets/notfound.png
+            /assets/agg_icons/ethereum.png
+            /assets/equities/US/AAPL.jpg
+            /assets/equities/US/CONCENTRA.jpg
+            /assets/equities/flags/US.jpg
             /assets/protocols/aave.png
             /assets/memes/cute.gif
             /assets/memes/goodnight.gif
+            /assets/tokens/gecko/1inch.jpg
+            /assets/tokens/1/0x5086bf358635b81d8c47c66d1c8b9e567db70c72.png
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.1.0
@@ -65,4 +72,5 @@ jobs:
         with:
           name: bloxwap-icons
           path: artifacts/*.tgz
+          if-no-files-found: error
           compression-level: 0

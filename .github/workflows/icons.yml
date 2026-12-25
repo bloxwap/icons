@@ -53,7 +53,7 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm install --filter @bloxwap/icons-docs... --frozen-lockfile --ignore-scripts
       - name: Build static docs and install Chromium in parallel
         run: |
           set -euo pipefail
@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           pnpm --filter @bloxwap/icons-docs check & p_check=$!
-          pnpm docs:test & p_test=$!
+          pnpm --filter @bloxwap/icons-docs test & p_test=$!
           rc=0
           wait "$p_check" || rc=1
           wait "$p_test" || rc=1
