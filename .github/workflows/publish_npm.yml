@@ -28,18 +28,26 @@ jobs:
     secrets:
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_SECURITY_WEBHOOK_URL }}
 
-  publish:
-    needs: [security]
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      dist_tag: ${{ steps.release.outputs.dist_tag }}
+      archive: ${{ steps.release.outputs.archive }}
+      archive_sha256: ${{ steps.digest.outputs.sha256 }}
     env:
       NPM_CONFIG_PROVENANCE: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            packages/icons
+            scripts
+            tests
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.1.0
@@ -51,20 +59,25 @@ jobs:
       - name: Validate package and release tag
         id: release
         run: node scripts/release-ui-icons.mjs
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm --filter @bloxwap/icons build
-      - name: Run release validation, typecheck, and unit tests in parallel
+      - run: pnpm install --filter @bloxwap/icons --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter @bloxwap/icons exec node scripts/build.mjs --skip-generate
+      - name: Run release validation, typecheck, unit tests, and pack in parallel
         run: |
           set -euo pipefail
           node --test tests/ui-icons-release.test.mjs & p1=$!
           pnpm --filter @bloxwap/icons check & p2=$!
           pnpm --filter @bloxwap/icons test & p3=$!
+          node scripts/pack-ui-icons.mjs & p4=$!
           rc=0
-          for pid in "$p1" "$p2" "$p3"; do wait "$pid" || rc=1; done
+          for pid in "$p1" "$p2" "$p3" "$p4"; do wait "$pid" || rc=1; done
           exit "$rc"
       - name: Require committed generated files
         run: git diff --exit-code -- packages/icons
-      - run: node scripts/pack-ui-icons.mjs
+      - name: Record archive SHA-256
+        id: digest
+        env:
+          RELEASE_ARCHIVE: ${{ steps.release.outputs.archive }}
+        run: echo "sha256=$(sha256sum "$RELEASE_ARCHIVE" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bloxwap-icons-${{ steps.release.outputs.version }}
@@ -76,8 +89,31 @@ jobs:
           RELEASE_ARCHIVE: ${{ steps.release.outputs.archive }}
           NPM_DIST_TAG: ${{ steps.release.outputs.dist_tag }}
         run: npm publish "$RELEASE_ARCHIVE" --dry-run --access public --tag "$NPM_DIST_TAG" --ignore-scripts
+
+  publish:
+    if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
+    needs: [build, security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      NPM_CONFIG_PROVENANCE: 'false'
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bloxwap-icons-${{ needs.build.outputs.version }}
+          path: artifacts
+      - name: Verify release archive integrity
+        env:
+          RELEASE_ARCHIVE: ${{ needs.build.outputs.archive }}
+          EXPECTED_SHA256: ${{ needs.build.outputs.archive_sha256 }}
+        run: printf '%s  %s\n' "$EXPECTED_SHA256" "$RELEASE_ARCHIVE" | sha256sum -c -
       - name: Verify npm authentication
-        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -87,9 +123,8 @@ jobs:
           fi
           npm whoami --registry=https://registry.npmjs.org >/dev/null
       - name: Publish with the organization npm token
-        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          RELEASE_ARCHIVE: ${{ steps.release.outputs.archive }}
-          NPM_DIST_TAG: ${{ steps.release.outputs.dist_tag }}
+          RELEASE_ARCHIVE: ${{ needs.build.outputs.archive }}
+          NPM_DIST_TAG: ${{ needs.build.outputs.dist_tag }}
         run: npm publish "$RELEASE_ARCHIVE" --access public --tag "$NPM_DIST_TAG" --ignore-scripts

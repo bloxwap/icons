@@ -2,7 +2,7 @@
 
 The original migration results below describe the 123-icon candidate. The
 [264-icon follow-up](#react-and-react-native-follow-up--2026-11-17) records the
-current catalog and optimization checks.
+264-icon catalog expansion and initial optimization checks.
 
 The release candidate is `@bloxwap/icons@0.1.0`. The identical archive is used in
 the monorepo and HIG migrations. Its SHA-256 is
@@ -139,6 +139,8 @@ integrity matched. Optional native peers were not installed for the web consumer
 Native runtime verification remains the fixture results above.
 
 The tag-triggered CI release workflow's release guard tests and actionlint checks
-pass. The later self-hosted Mac runner configuration uses the organization
-`NPM_TOKEN` instead of trusted publishing. Before a CI release, ensure a matching
-runner is available and the token has publish access, as described in the README.
+pass. The workflow was later updated so `build` and `publish` run on GitHub-hosted
+`ubuntu-24.04` (still gated by the self-hosted macOS `security` job) while
+authenticating with the organization `NPM_TOKEN` instead of trusted publishing.
+Before a CI release, ensure a matching self-hosted macOS runner is available for
+the `security` job and the token has publish access, as described in the README.

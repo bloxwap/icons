@@ -318,10 +318,10 @@
       "symbol": "CircleAlert",
       "source": "lucide-react@1.61.0",
       "strokeWidth": 2,
-      "sha256": "35625c561461e7ffa5ebef8d19a73bbab6f01f026d2ee09984d1933dea42e9cd",
-      "nodes": 3,
+      "sha256": "b722af951ae159c1d31ab4496f00e79cd56d9984e8c9dbe4544bfa8561f71fa0",
+      "nodes": 2,
       "originalNodes": 3,
-      "bytes": 299
+      "bytes": 246
     },
     {
       "name": "circle-check",
@@ -628,20 +628,20 @@
       "symbol": "ImageOff",
       "source": "lucide-react@1.61.0",
       "strokeWidth": 2,
-      "sha256": "a8c0e89f41028458197ecb1d64127a3a68ece049bcdc958f10ba128c2b8a9471",
-      "nodes": 5,
+      "sha256": "79e03f560aa3137aa5a94492192d9555d475d3f25f46e0aa88ea7fff83f7b8d4",
+      "nodes": 2,
       "originalNodes": 6,
-      "bytes": 454
+      "bytes": 370
     },
     {
       "name": "inbox",
       "symbol": "Inbox",
       "source": "lucide-react@1.61.0",
       "strokeWidth": 2,
-      "sha256": "bccdc69be796aa5f6d140f8d0f0b4c6f28d3659645b92b0ecfb672f5ee3df348",
+      "sha256": "25459a06b4a0b32b141cd972691eb1b343cf5d25f9eb47638163fcb6a0f4ee4a",
       "nodes": 2,
       "originalNodes": 2,
-      "bytes": 358
+      "bytes": 340
     },
     {
       "name": "info",
@@ -2379,10 +2379,10 @@
       "symbol": "Server",
       "source": "lucide-react@1.61.0",
       "strokeWidth": 2,
-      "sha256": "b5a0b7bfa917d8813116424a6956ad74b24c52b6b7ddf4774919a65c831eeb5d",
-      "nodes": 4,
+      "sha256": "b3cc982d3907b32832dbebb1d2851f2be85ac41f68f2587976233cd6a084d5cf",
+      "nodes": 3,
       "originalNodes": 4,
-      "bytes": 376
+      "bytes": 327
     },
     {
       "name": "settings",
@@ -2479,10 +2479,10 @@
       "symbol": "Timer",
       "source": "lucide-react@1.61.0",
       "strokeWidth": 2,
-      "sha256": "325a0478a813e3540dd9342f129e9cf4726e83dc335154d5d2c6be34c9680cd7",
-      "nodes": 3,
+      "sha256": "59f51b750966c8bc92de5dc1d9c7f264c8b2d8ec2022b0f54741719096a2cd9b",
+      "nodes": 2,
       "originalNodes": 3,
-      "bytes": 294
+      "bytes": 247
     },
     {
       "name": "trash",
@@ -2579,10 +2579,10 @@
       "symbol": "VibrateOff",
       "source": "lucide-react@1.61.0",
       "strokeWidth": 2,
-      "sha256": "7d5171ccb284d926c82cb75306b6b0525e03e5a0eb9cd685be8aa0846f57bd84",
-      "nodes": 2,
+      "sha256": "7cd2808ff7486ab77626abf30ea64fd0f5e146635a62d3e327ce6ad53a0f9ab1",
+      "nodes": 1,
       "originalNodes": 5,
-      "bytes": 351
+      "bytes": 324
     },
     {
       "name": "volume-1",

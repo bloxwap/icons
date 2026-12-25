@@ -3,7 +3,7 @@
 import { useId, useState } from 'react';
 import { CopyIconButton } from '@/components/copy-icon-button';
 
-export const PACKAGE = '@bloxwap/icons';
+const PACKAGE = '@bloxwap/icons';
 
 const managers = [
   { name: 'bun', command: `bun add ${PACKAGE}` },

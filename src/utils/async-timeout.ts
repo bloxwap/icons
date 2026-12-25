@@ -1,13 +1,14 @@
-import dns from "dns";
-import net from "net";
+import { promises as dnsPromises } from "dns";
+import { isIP } from "net";
 
 export const COINGECKO_ALLOWED_HOSTS: ReadonlySet<string> = new Set(["assets.coingecko.com"]);
-export const DEFAULT_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-export const DEFAULT_MAX_JSON_BYTES = 20 * 1024 * 1024;
+const DEFAULT_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const DEFAULT_MAX_JSON_BYTES = 20 * 1024 * 1024;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
-export type DnsLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
+type DnsLookupFn = (hostname: string) => Promise<Array<{ address: string }>>;
 
-export interface SafeFetchOptions {
+interface SafeFetchOptions {
   allowedHosts?: ReadonlySet<string>;
   maxBytes?: number;
   lookup?: DnsLookupFn;
@@ -21,11 +22,7 @@ export class TimeoutError extends Error {
 }
 
 const isPrivateOrReservedIpv4 = (ip: string): boolean => {
-  const parts = ip.split(".").map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-    return true;
-  }
-  const [a, b, c] = parts;
+  const [a, b, c] = ip.split(".").map(Number);
   if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
   if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
   if (a === 169 && b === 254) return true; // Link-local / cloud metadata 169.254.0.0/16
@@ -38,56 +35,40 @@ const isPrivateOrReservedIpv4 = (ip: string): boolean => {
   return false;
 };
 
-const expandIpv6 = (rawIp: string): number[] | null => {
-  const zoneIndex = rawIp.indexOf("%");
-  const ip = (zoneIndex === -1 ? rawIp : rawIp.slice(0, zoneIndex)).toLowerCase();
-  const parts = ip.split("::");
-  if (parts.length > 2) return null;
-
-  const parseSide = (side: string): number[] | null => {
+const expandIpv6 = (ip: string): number[] => {
+  const parts = ip.toLowerCase().split("::");
+  const parseSide = (side: string): number[] => {
     if (side === "") return [];
-    const segments = side.split(":");
     const out: number[] = [];
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
+    for (const seg of side.split(":")) {
       if (seg.includes(".")) {
-        if (i !== segments.length - 1 || net.isIP(seg) !== 4) return null;
         const octets = seg.split(".").map(Number);
         out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
       } else {
-        if (!/^[0-9a-f]{1,4}$/.test(seg)) return null;
         out.push(Number.parseInt(seg, 16));
       }
     }
     return out;
   };
-
   const left = parseSide(parts[0]);
-  if (!left) return null;
-  if (parts.length === 1) {
-    return left.length === 8 ? left : null;
-  }
+  if (parts.length === 1) return left;
   const right = parseSide(parts[1]);
-  if (!right) return null;
-  const missing = 8 - (left.length + right.length);
-  if (missing < 1) return null;
-  return [...left, ...new Array<number>(missing).fill(0), ...right];
+  return [...left, ...new Array<number>(8 - (left.length + right.length)).fill(0), ...right];
 };
 
 export const isPrivateOrReservedIp = (rawIp: string): boolean => {
+  if (typeof rawIp !== "string") return true;
   const ip = rawIp.startsWith("[") && rawIp.endsWith("]") ? rawIp.slice(1, -1) : rawIp;
-  const zoneIndex = ip.indexOf("%");
+  const zoneIndex = ip.includes(":") ? ip.indexOf("%") : -1;
   const cleanIp = zoneIndex === -1 ? ip : ip.slice(0, zoneIndex);
-  const family = net.isIP(cleanIp);
+  const family = isIP(cleanIp);
   if (family === 4) {
     return isPrivateOrReservedIpv4(cleanIp);
   }
   if (family !== 6) {
     return true;
   }
-  const groups = expandIpv6(cleanIp);
-  if (!groups) return true;
-  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = expandIpv6(cleanIp);
 
   // Unspecified (::), loopback (::1), IPv4-compatible (::/96)
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true;
@@ -96,14 +77,27 @@ export const isPrivateOrReservedIp = (rawIp: string): boolean => {
     const mappedIpv4 = `${g6 >> 8}.${g6 & 0xff}.${g7 >> 8}.${g7 & 0xff}`;
     return isPrivateOrReservedIpv4(mappedIpv4);
   }
-  // NAT64 (64:ff9b::/96)
-  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true;
+  // IPv4-translated (::ffff:0:0:0/96, RFC 2765)
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) return true;
+  // NAT64 well-known (64:ff9b::/96) & local-use (64:ff9b:1::/48, RFC 8215)
+  if (g0 === 0x0064 && g1 === 0xff9b && ((g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) || g2 === 0x0001)) return true;
   // Discard-only (100::/64)
   if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
-  // Teredo (2001:0::/32) & Documentation (2001:db8::/32)
-  if (g0 === 0x2001 && (g1 === 0x0000 || g1 === 0x0db8)) return true;
+  // Teredo (2001:0::/32), Benchmarking (2001:2::/48), ORCHID/ORCHIDv2 (2001:10::/28, 2001:20::/28), Documentation (2001:db8::/32)
+  if (
+    g0 === 0x2001 &&
+    (g1 === 0x0000 ||
+      (g1 === 0x0002 && g2 === 0) ||
+      (g1 & 0xfff0) === 0x0010 ||
+      (g1 & 0xfff0) === 0x0020 ||
+      g1 === 0x0db8)
+  ) {
+    return true;
+  }
   // 6to4 (2002::/16)
   if (g0 === 0x2002) return true;
+  // Documentation (3fff::/20, RFC 9637)
+  if (g0 === 0x3fff && (g1 & 0xf000) === 0) return true;
   // Unique Local Address (fc00::/7)
   if ((g0 & 0xfe00) === 0xfc00) return true;
   // Link-local (fe80::/10) & deprecated site-local (fec0::/10)
@@ -115,7 +109,7 @@ export const isPrivateOrReservedIp = (rawIp: string): boolean => {
 };
 
 const defaultDnsLookup: DnsLookupFn = (hostname: string) =>
-  dns.promises.lookup(hostname, { all: true, verbatim: true });
+  dnsPromises.lookup(hostname, { all: true, verbatim: true });
 
 export const parseSafeRemoteUrl = (rawUrl: string, allowedHosts?: ReadonlySet<string>): URL => {
   let parsed: URL;
@@ -135,19 +129,20 @@ export const parseSafeRemoteUrl = (rawUrl: string, allowedHosts?: ReadonlySet<st
   }
   const hostname = parsed.hostname.toLowerCase();
   const bareHost = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+  const normalizedHost = bareHost.replace(/\.+$/, "");
   if (
-    !bareHost ||
-    bareHost === "localhost" ||
-    bareHost.endsWith(".localhost") ||
-    bareHost.endsWith(".local") ||
-    bareHost.endsWith(".internal")
+    !normalizedHost ||
+    normalizedHost === "localhost" ||
+    normalizedHost.endsWith(".localhost") ||
+    normalizedHost.endsWith(".local") ||
+    normalizedHost.endsWith(".internal")
   ) {
     throw new Error("Blocked remote host");
   }
   if (allowedHosts && !allowedHosts.has(hostname)) {
     throw new Error("Remote host is not allowed");
   }
-  if (net.isIP(bareHost) !== 0 && isPrivateOrReservedIp(bareHost)) {
+  if (isIP(bareHost) !== 0 && isPrivateOrReservedIp(bareHost)) {
     throw new Error("Blocked private or reserved IP address");
   }
   return parsed;
@@ -164,10 +159,7 @@ export const isAllowedCoinGeckoUrl = (rawUrl: string): boolean => {
 
 const assertPublicHostname = async (hostname: string, lookup: DnsLookupFn = defaultDnsLookup): Promise<void> => {
   const bareHost = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
-  if (net.isIP(bareHost) !== 0) {
-    if (isPrivateOrReservedIp(bareHost)) {
-      throw new Error("Blocked private or reserved IP address");
-    }
+  if (isIP(bareHost) !== 0) {
     return;
   }
   const records = await lookup(bareHost);
@@ -181,7 +173,19 @@ const assertPublicHostname = async (hostname: string, lookup: DnsLookupFn = defa
   }
 };
 
-const readBoundedResponseBuffer = async (response: Response, maxBytes: number): Promise<Buffer> => {
+const assertValidTimeoutMs = (timeoutMs: number): void => {
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new RangeError(`timeoutMs must be a finite number between 1 and ${MAX_TIMEOUT_MS}`);
+  }
+};
+
+const assertValidMaxBytes = (maxBytes: number): void => {
+  if (typeof maxBytes !== "number" || !Number.isFinite(maxBytes) || maxBytes <= 0) {
+    throw new RangeError("maxBytes must be a positive finite number");
+  }
+};
+
+const assertContentLengthWithinLimit = async (response: Response, maxBytes: number): Promise<void> => {
   const contentLengthHeader = response.headers?.get?.("content-length");
   if (contentLengthHeader !== null && contentLengthHeader !== undefined) {
     const contentLength = Number.parseInt(contentLengthHeader, 10);
@@ -190,6 +194,11 @@ const readBoundedResponseBuffer = async (response: Response, maxBytes: number): 
       throw new Error(`Response exceeds maximum allowed size of ${maxBytes} bytes`);
     }
   }
+};
+
+const readBoundedResponseBuffer = async (response: Response, maxBytes: number): Promise<Buffer> => {
+  assertValidMaxBytes(maxBytes);
+  await assertContentLengthWithinLimit(response, maxBytes);
 
   if (response.body && typeof response.body.getReader === "function") {
     const reader = response.body.getReader();
@@ -221,6 +230,7 @@ const readBoundedResponseBuffer = async (response: Response, maxBytes: number): 
 };
 
 export const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
+  assertValidTimeoutMs(timeoutMs);
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
   const timeoutPromise = new Promise<never>((_, reject) => {
@@ -232,9 +242,7 @@ export const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, lab
   try {
     return await Promise.race([promise, timeoutPromise]);
   } finally {
-    if (timeout) {
-      clearTimeout(timeout);
-    }
+    clearTimeout(timeout);
   }
 };
 
@@ -243,9 +251,11 @@ export const fetchJsonWithTimeout = async <T>(
   timeoutMs: number,
   options?: SafeFetchOptions,
 ): Promise<T> => {
+  assertValidTimeoutMs(timeoutMs);
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_JSON_BYTES;
+  assertValidMaxBytes(maxBytes);
   const parsed = parseSafeRemoteUrl(url, options?.allowedHosts);
   await assertPublicHostname(parsed.hostname, options?.lookup);
-  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_JSON_BYTES;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -253,13 +263,30 @@ export const fetchJsonWithTimeout = async <T>(
   try {
     const response = await fetch(parsed.href, { signal: controller.signal, redirect: "error" });
     if (!response.ok) {
+      await response.body?.cancel?.().catch(() => {});
       throw new Error(`Request failed with ${response.status} for ${parsed.origin}${parsed.pathname}`);
     }
-    if (response.body && typeof response.body.getReader === "function") {
+    if (
+      (response.body && typeof response.body.getReader === "function") ||
+      typeof response.arrayBuffer === "function"
+    ) {
       const buffer = await readBoundedResponseBuffer(response, maxBytes);
       return JSON.parse(buffer.toString("utf8")) as T;
     }
-    return (await response.json()) as T;
+    await assertContentLengthWithinLimit(response, maxBytes);
+    if (typeof response.text === "function") {
+      const text = await response.text();
+      if (Buffer.byteLength(text, "utf8") > maxBytes) {
+        throw new Error(`Response exceeds maximum allowed size of ${maxBytes} bytes`);
+      }
+      return JSON.parse(text) as T;
+    }
+    const parsedJson = (await response.json()) as T;
+    const serialized = JSON.stringify(parsedJson);
+    if (serialized !== undefined && Buffer.byteLength(serialized, "utf8") > maxBytes) {
+      throw new Error(`Response exceeds maximum allowed size of ${maxBytes} bytes`);
+    }
+    return parsedJson;
   } finally {
     clearTimeout(timeout);
   }
@@ -270,9 +297,11 @@ export const fetchBufferWithTimeout = async (
   timeoutMs: number,
   options?: SafeFetchOptions,
 ): Promise<{ buffer: Buffer; contentType: string | null; responseUrl: string; ok: boolean; status: number }> => {
+  assertValidTimeoutMs(timeoutMs);
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_IMAGE_BYTES;
+  assertValidMaxBytes(maxBytes);
   const parsed = parseSafeRemoteUrl(url, options?.allowedHosts);
   await assertPublicHostname(parsed.hostname, options?.lookup);
-  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_IMAGE_BYTES;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -280,6 +309,7 @@ export const fetchBufferWithTimeout = async (
   try {
     const response = await fetch(parsed.href, { signal: controller.signal, redirect: "error" });
     if (!response.ok) {
+      await response.body?.cancel?.().catch(() => {});
       return {
         buffer: Buffer.alloc(0),
         contentType: response.headers.get("content-type"),

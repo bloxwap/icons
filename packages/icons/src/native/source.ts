@@ -55,6 +55,16 @@ function defaultSource(definition: IconDefinition): Source {
   return source;
 }
 
+const toPaint = (value: unknown, fallback: string): string => {
+  if (typeof value === 'string') return value;
+  if (value == null) return fallback;
+  try {
+    return String(value);
+  } catch {
+    return fallback;
+  }
+};
+
 /** Allocation-free positional entry for native icon renders. */
 export function resolveIconSource(
   definition: IconDefinition,
@@ -64,25 +74,30 @@ export function resolveIconSource(
   strokeLinecap: Linecap,
   strokeLinejoin: Linejoin,
 ): Source {
+  const safeColor = toPaint(color, '#000000');
+  const safeFill = toPaint(fill, 'none');
+  const safeStroke = typeof strokeWidth === 'number' ? strokeWidth : Number.NaN;
+  const safeCap = (typeof strokeLinecap === 'string' ? strokeLinecap : '') as Linecap;
+  const safeJoin = (typeof strokeLinejoin === 'string' ? strokeLinejoin : '') as Linejoin;
   const defaultStroke = definition.strokeWidth ?? ICON_STROKE_WIDTH;
-  if (color === '#000000' && fill === 'none' && strokeWidth === defaultStroke
-    && strokeLinecap === 'round' && strokeLinejoin === 'round') {
+  if (safeColor === '#000000' && safeFill === 'none' && safeStroke === defaultStroke
+    && safeCap === 'round' && safeJoin === 'round') {
     return defaultSource(definition);
   }
   let identity = identities.get(definition);
   if (identity === undefined) identities.set(definition, identity = nextIdentity++);
   // Cache hits serialize only paint, never the SVG geometry.
-  const key = `${identity}|${strokeWidth}|${strokeLinecap}|${strokeLinejoin}|${color.length}:${color}|${fill}`;
+  const key = `${identity}|${safeStroke}|${safeCap}|${safeJoin}|${safeColor.length}:${safeColor}|${safeFill}`;
   if (key === lastKey) return lastSource!;
   let source = sources.get(key);
   if (source) {
     sources.delete(key);
   } else {
-    paintScratch.color = color;
-    paintScratch.fill = fill;
-    paintScratch.strokeWidth = strokeWidth;
-    paintScratch.strokeLinecap = strokeLinecap;
-    paintScratch.strokeLinejoin = strokeLinejoin;
+    paintScratch.color = safeColor;
+    paintScratch.fill = safeFill;
+    paintScratch.strokeWidth = safeStroke;
+    paintScratch.strokeLinecap = safeCap;
+    paintScratch.strokeLinejoin = safeJoin;
     source = Object.freeze({uri: toDataUri(definition, paintScratch)});
     if (sources.size >= LIMIT) sources.delete(sources.keys().next().value!);
   }

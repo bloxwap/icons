@@ -3,31 +3,22 @@ import { resolve } from 'node:path';
 import manifest from '../../../packages/icons/manifest.json';
 import pkg from '../../../packages/icons/package.json';
 import usage from '../../../packages/icons/usage.json';
+import {
+  iconCategory,
+  type CatalogIcon,
+  type Collection,
+  type SourceRepository,
+} from './catalog-shared';
 
 export const packageVersion = pkg.version;
 
-export type Collection = 'bloxwap' | 'pro-chart';
-export type SourceRepository = keyof typeof usage.repositories;
-export type CatalogIcon = {
-  name: string;
-  symbol: string;
-  body: string;
-  category: string;
-  aliases: string[];
-  strokeWidth: number;
-  collections: Collection[];
-  sourceRepo: SourceRepository;
-  sourcePath: string;
-};
-
-function category(name: string) {
-  if (name.startsWith('pro-')) return 'Chart tools';
-  if (/arrow|chevron|external-link|log-out|menu|house/.test(name)) return 'Navigation';
-  if (/banknote|bitcoin|chart|coins|landmark|receipt|trending|wallet|scale/.test(name)) return 'Finance';
-  if (/lock|shield|key|ban/.test(name)) return 'Security';
-  if (/bell|mail|message|megaphone|users|share|volume|audio|vibrate/.test(name)) return 'Communication';
-  return 'Interface';
-}
+export {
+  compactCatalogIcon,
+  type CatalogIcon,
+  type Collection,
+  type CompactCatalogIcon,
+  type SourceRepository,
+} from './catalog-shared';
 
 export function getRepositoryBaseUrls(): Record<SourceRepository, string> {
   return Object.fromEntries(
@@ -53,12 +44,13 @@ export function getIcons(): CatalogIcon[] {
     if (!icon) throw new Error(`Used icon is missing from the generated manifest: ${entry.name}`);
     const svg = readFileSync(resolve(process.cwd(), `../../packages/icons/svg/${icon.name}.svg`), 'utf8');
     const source = entry.sources[0];
+    if (!source) throw new Error(`Used icon is missing source metadata: ${entry.name}`);
     const extraAliases = aliasesBySymbol.get(icon.symbol) ?? [];
     return {
       name: icon.name,
       symbol: icon.symbol,
       body: svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, ''),
-      category: category(icon.name),
+      category: iconCategory(icon.name),
       strokeWidth: icon.strokeWidth,
       collections: entry.collections as Collection[],
       sourceRepo: source.repository as SourceRepository,

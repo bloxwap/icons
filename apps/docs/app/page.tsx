@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { ArrowDown } from '@bloxwap/icons/react/arrow-down';
 import { ArrowRight } from '@bloxwap/icons/react/arrow-right';
 import { HomeLayout } from '@/components/home-layout';
-import { getIcons, getRepositoryBaseUrls, packageVersion } from '@/lib/catalog';
+import { compactCatalogIcon, getIcons, getRepositoryBaseUrls, packageVersion } from '@/lib/catalog';
 import { IconArt } from '@/components/icon-art';
 import { IconBrowser } from '@/components/icon-browser';
 import { InstallCommand } from '@/components/install-command';
@@ -95,7 +95,7 @@ export default function Home() {
               <br /> Copy the code and keep building.
             </p>
           </div>
-          <IconBrowser icons={icons} repoBaseUrls={repoBaseUrls} />
+          <IconBrowser icons={icons.map(compactCatalogIcon)} repoBaseUrls={repoBaseUrls} />
         </section>
         <section className="start-grid" aria-labelledby="usage-title">
           <div>

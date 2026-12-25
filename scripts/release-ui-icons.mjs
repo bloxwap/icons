@@ -3,12 +3,20 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const number = '(?:0|[1-9]\\d*)';
-const identifier = `(?:${number}|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)`;
+const identifier = `(?:${number}|\\d*[A-Za-z-][0-9A-Za-z-]*)`;
 const versionPattern = new RegExp(`^${number}\\.${number}\\.${number}(?:-${identifier}(?:\\.${identifier})*)?$`);
+const MAX_VERSION_LENGTH = 256;
 
 export function validateRelease(pkg, refType, refName) {
-  if (pkg.name !== '@bloxwap/icons' || pkg.private) throw new Error('Only the public @bloxwap/icons package can be released.');
-  if (typeof pkg.version !== 'string' || /\s/.test(pkg.version) || !versionPattern.test(pkg.version)) {
+  if (!pkg || typeof pkg !== 'object' || pkg.name !== '@bloxwap/icons' || pkg.private) {
+    throw new Error('Only the public @bloxwap/icons package can be released.');
+  }
+  if (
+    typeof pkg.version !== 'string' ||
+    pkg.version.length > MAX_VERSION_LENGTH ||
+    /\s/.test(pkg.version) ||
+    !versionPattern.test(pkg.version)
+  ) {
     throw new Error('Use a stable or prerelease semantic version without build metadata.');
   }
   if (refType !== 'tag' || refName !== `icons-v${pkg.version}`) {

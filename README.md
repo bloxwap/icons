@@ -33,7 +33,7 @@ npx expo install expo-image
 
 ## Release status
 
-`@bloxwap/icons@0.1.2` is published on npm as a pre-1.0 release; breaking changes may ship in minor versions until `1.0.0`.
+`@bloxwap/icons@0.1.3` is published on npm as a pre-1.0 release; breaking changes may ship in minor versions until `1.0.0`.
 
 ## Usage
 
@@ -72,7 +72,7 @@ import {Check} from '@bloxwap/icons/definitions/check';
 const svg = toSvg(Check, {color: 'currentColor', strokeWidth: 2});
 ```
 
-Raw SVGs are exported from `@bloxwap/icons/svg/<name>.svg`, and build-time catalog metadata is exported from `@bloxwap/icons/manifest`. Import individual icons directly; there is deliberately no global runtime icon-name registry. Pro chart components use a `Pro` prefix and `pro-` filenames; their default stroke width is 1.5, while interface icons default to 2.
+Raw SVGs are exported from `@bloxwap/icons/svg/<name>.svg`, build-time catalog metadata from `@bloxwap/icons/manifest`, and the audited consumer inventory from `@bloxwap/icons/usage`. Import individual icons directly; there is deliberately no global runtime icon-name registry. Pro chart components use a `Pro` prefix and `pro-` filenames; their default stroke width is 1.5, while interface icons default to 2.
 
 Icons are decorative by default. Name the containing control, or add `aria-label` on web or `accessibilityLabel` on native when the icon has independent meaning.
 
@@ -128,7 +128,7 @@ Review the resulting catalog and usage diff before release.
 
 Push an `icons-v<version>` tag matching `packages/icons/package.json`. CI verifies generated files, types, tests, and the package archive before publishing that archive to npm. Stable versions use `latest`; prereleases use `next`. Manual workflow runs validate a release tag and default to a dry run.
 
-The self-hosted publish job uses an organization `NPM_TOKEN` and disables automatic provenance (`NPM_CONFIG_PROVENANCE=false`). npm's [direct publishing deprecation for granular tokens](https://docs.npmjs.com/about-access-tokens/#direct-publishing-is-being-deprecated) requires migrating this flow before January 2027; see [the workflow](.github/workflows/publish_npm.yml) for its current authentication and runner requirements.
+The `build` and `publish` jobs run on `ubuntu-24.04` (with `publish` gated by the self-hosted macOS `security` scan); `publish` verifies the packed archive's SHA-256 digest, authenticates with an organization `NPM_TOKEN`, and disables automatic provenance (`NPM_CONFIG_PROVENANCE=false`). npm's [direct publishing deprecation for granular tokens](https://docs.npmjs.com/about-access-tokens/#direct-publishing-is-being-deprecated) requires migrating this flow before January 2027; see [the workflow](.github/workflows/publish_npm.yml) for its current authentication and runner requirements.
 
 ## Asset server
 
@@ -146,8 +146,10 @@ Token icons resolve the schema 2 `tokenlist/coingecko-catalog-v2.json` catalog t
 Verify token catalog mappings with:
 
 ```sh
-node --test tests/token-catalog.test.cjs
+pnpm build && node --test tests/token-catalog.test.cjs
 ```
+
+Run `pnpm check` to build both the package and asset server, typecheck, and run all test suites (or `pnpm test` after building `@bloxwap/icons`).
 
 ## License
 

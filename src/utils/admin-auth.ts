@@ -1,11 +1,16 @@
-import crypto from "crypto";
+import { createHash, timingSafeEqual } from "crypto";
 
-export const sanitizeLogValue = (value: unknown): string =>
-  String(value ?? "")
-    .replace(/[\r\n\x00-\x1f\x7f]/g, " ")
-    .slice(0, 512);
+export const sanitizeLogValue = (value: unknown): string => {
+  let text: string;
+  try {
+    text = String(value ?? "");
+  } catch {
+    text = "[unstringifiable]";
+  }
+  return text.slice(0, 512).replace(/[\r\n\x00-\x1f\x7f]/g, " ");
+};
 
-export const getConfiguredAdminSecret = (): string | null => {
+const getConfiguredAdminSecret = (): string | null => {
   const secret = process.env.ADMIN_AUTH;
   if (typeof secret !== "string") return null;
   const trimmed = secret.trim();
@@ -22,9 +27,9 @@ export const verifyAdminAuthorization = (
   if (typeof authorization !== "string") {
     return { ok: false, status: 403, body: "UNAUTHORIZED" };
   }
-  const expectedDigest = crypto.createHash("sha256").update(`Llama ${secret}`, "utf8").digest();
-  const providedDigest = crypto.createHash("sha256").update(authorization, "utf8").digest();
-  if (!crypto.timingSafeEqual(expectedDigest, providedDigest)) {
+  const expectedDigest = createHash("sha256").update(`Llama ${secret}`, "utf8").digest();
+  const providedDigest = createHash("sha256").update(authorization, "utf8").digest();
+  if (!timingSafeEqual(expectedDigest, providedDigest)) {
     return { ok: false, status: 403, body: "UNAUTHORIZED" };
   }
   return { ok: true };

@@ -2,8 +2,8 @@
   "name": "icons-v2",
   "version": "1.0.0",
   "packageManager": "pnpm@11.1.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Bloxwap Icons workspace: curated @bloxwap/icons UI package, documentation site, and Express asset server.",
+  "main": "dist/app.js",
   "scripts": {
     "dev": "turbo dev",
     "build": "tsc",

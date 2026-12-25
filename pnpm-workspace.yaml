@@ -9,8 +9,10 @@ overrides:
   "@bloxwap/hig-tokens": file:vendor/bloxwap-hig/bloxwap-hig-tokens-0.1.0-candidate.sha872906a9.tgz
   "@bloxwap/hig-contracts": file:vendor/bloxwap-hig/bloxwap-hig-contracts-0.1.0-candidate.sha872906a9.tgz
   "@bloxwap/hig-react": file:vendor/bloxwap-hig/bloxwap-hig-react-0.1.0-candidate.sha872906a9.tgz
+  axios: ">=1.22.0"
   cross-spawn: ">=7.1.2 <8"
   css-what: ">=8.1.0"
+  domutils: ">=4.1.0"
   follow-redirects: ">=1.16.3"
   minimatch: ">=11.0.19"
   node-forge: ">=1.4.5"

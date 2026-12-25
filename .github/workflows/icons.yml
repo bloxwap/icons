@@ -3,9 +3,9 @@ name: Documentation
 on:
   push:
     branches: [main]
-    paths: ['apps/docs/**', 'packages/icons/**', 'assets/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
+    paths: ['apps/docs/**', 'packages/icons/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
   pull_request:
-    paths: ['apps/docs/**', 'packages/icons/**', 'assets/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
+    paths: ['apps/docs/**', 'packages/icons/**', 'vendor/**', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'turbo.json', '.github/workflows/icons.yml']
   workflow_dispatch:
 
 permissions: {}
@@ -42,6 +42,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: |
+            apps/docs
+            packages/icons
+            vendor
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.1.0
@@ -49,12 +53,12 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm install --filter @bloxwap/icons-docs... --frozen-lockfile --ignore-scripts
       - name: Build static docs and install Chromium in parallel
         run: |
           set -euo pipefail
-          pnpm docs:build & p_build=$!
-          pnpm --filter @bloxwap/icons-docs exec playwright install --with-deps chromium & p_pw=$!
+          (pnpm --filter @bloxwap/icons exec node scripts/build.mjs --skip-generate && pnpm --filter @bloxwap/icons-docs build) & p_build=$!
+          pnpm --filter @bloxwap/icons-docs exec playwright install --only-shell chromium & p_pw=$!
           rc=0
           wait "$p_build" || rc=1
           wait "$p_pw" || rc=1
@@ -62,8 +66,8 @@ jobs:
       - name: Typecheck docs and run browser tests in parallel
         run: |
           set -euo pipefail
-          pnpm docs:check & p_check=$!
-          pnpm docs:test & p_test=$!
+          pnpm --filter @bloxwap/icons-docs check & p_check=$!
+          pnpm --filter @bloxwap/icons-docs test & p_test=$!
           rc=0
           wait "$p_check" || rc=1
           wait "$p_test" || rc=1

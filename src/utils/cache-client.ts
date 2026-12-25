@@ -1,9 +1,10 @@
 import { config } from "dotenv";
 config();
 
-import Redis from "ioredis";
+import { Redis } from "ioredis";
 import { saveFileToS3, getFileFromS3, deleteFileFromS3 } from "./s3-client";
 import { withTimeout } from "./async-timeout";
+import { sanitizeLogValue } from "./admin-auth";
 
 const REDIS_URL = process.env.REDIS_URL as string;
 const redis = new Redis(REDIS_URL, {
@@ -12,26 +13,16 @@ const redis = new Redis(REDIS_URL, {
   retryStrategy: (retries) => Math.min(retries * 200, 2000),
 });
 const REDIS_TIMEOUT_MS = 1500;
-
-const CF_PURGE_CACHE_AUTH = process.env.CF_PURGE_CACHE_AUTH as string;
-const CF_ZONE = process.env.CF_ZONE as string;
+const CF_PURGE_TIMEOUT_MS = 8000;
+const MAX_TTL_SECONDS = 2_147_483_647;
+const INVALID_HEADER_CHARS = /[\r\n\x00-\x1f\x7f]/;
 
 redis.on("error", (error) => {
   console.error("[error] [redis]", error);
 });
 
 export const DEFAULT_CACHE_TTL_SECONDS = 60 * 60 * 24 * 7;
-
-export const sluggify = (input: string) => {
-  const slug = decodeURIComponent(input)
-    .toLowerCase()
-    .replace(/[^\w/]+/g, "-");
-  let start = 0;
-  let end = slug.length;
-  while (start < end && slug.charCodeAt(start) === 45) start++;
-  while (end > start && slug.charCodeAt(end - 1) === 45) end--;
-  return slug.slice(start, end);
-};
+export const MAX_CACHED_IMAGE_BYTES = 2 * 1024 * 1024;
 
 /**
  * RedisCacheObject is the object stored in Redis
@@ -39,9 +30,21 @@ export const sluggify = (input: string) => {
  * @property {string} Body - base64 encoded string of the content, e.g. image, html, etc.
  * @property {string} ContentType - the content type of the content, e.g. image/jpeg, text/html, etc.
  */
-export type RedisCacheObject = {
+type RedisCacheObject = {
   Body: string;
   ContentType: string;
+};
+
+const normalizeTtl = (ttl: string | number | undefined): number => {
+  const parsed =
+    typeof ttl === "number"
+      ? ttl
+      : typeof ttl === "string" && ttl.trim().length > 0
+      ? Number(ttl)
+      : Number.NaN;
+  return Number.isFinite(parsed) && parsed >= 1 && parsed <= MAX_TTL_SECONDS
+    ? Math.floor(parsed)
+    : DEFAULT_CACHE_TTL_SECONDS;
 };
 
 export const setCache = async (
@@ -53,11 +56,11 @@ export const setCache = async (
       Body: payload.Body.toString("base64"),
       ContentType: payload.ContentType,
     };
-    const effectiveTtl = ttl ?? DEFAULT_CACHE_TTL_SECONDS;
+    const effectiveTtl = normalizeTtl(ttl);
     await withTimeout(redis.set(payload.Key, JSON.stringify(cacheObject), "EX", effectiveTtl), REDIS_TIMEOUT_MS, "redis set");
     return true;
   } catch (error) {
-    console.error("[error] [cache] [failed to set]", payload.Key);
+    console.error("[error] [cache] [failed to set] %s", sanitizeLogValue(payload.Key));
     console.error(error);
     return false;
   }
@@ -69,53 +72,77 @@ export const getCache = async (Key: string) => {
     if (res === null) {
       return null;
     }
-    const cacheObject: RedisCacheObject = JSON.parse(res);
+    const cacheObject: unknown = JSON.parse(res);
+    if (
+      !cacheObject ||
+      typeof cacheObject !== "object" ||
+      typeof (cacheObject as RedisCacheObject).Body !== "string" ||
+      typeof (cacheObject as RedisCacheObject).ContentType !== "string" ||
+      (cacheObject as RedisCacheObject).ContentType.length === 0 ||
+      INVALID_HEADER_CHARS.test((cacheObject as RedisCacheObject).ContentType)
+    ) {
+      return null;
+    }
+    const { Body, ContentType } = cacheObject as RedisCacheObject;
     const payload = {
       Key,
-      Body: Buffer.from(cacheObject.Body, "base64"),
-      ContentType: cacheObject.ContentType,
+      Body: Buffer.from(Body, "base64"),
+      ContentType,
     };
     return payload;
   } catch (error) {
-    console.error("[error] [cache] [failed to get]", Key);
+    console.error("[error] [cache] [failed to get] %s", sanitizeLogValue(Key));
     console.error(error);
     return null;
   }
 };
 
-export const deleteCache = async (...Keys: string[]) => {
+const deleteCache = async (...Keys: string[]) => {
   try {
-    if (Keys.length === 0) return true;
     await withTimeout(redis.del(...Keys), REDIS_TIMEOUT_MS, "redis del");
     return true;
   } catch (error) {
-    console.error("[error] [cache] [failed to delete]", Keys);
+    console.error("[error] [cache] [failed to delete] %s", sanitizeLogValue(Keys.join(",")));
     console.error(error);
     return false;
   }
 };
 
 export const purgeCloudflareCache = async (urls: string[]) => {
-  try {
-    const res = await fetch(`https://api.cloudflare.com/client/v4/zones/${CF_ZONE}/purge_cache`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${CF_PURGE_CACHE_AUTH}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        files: urls,
-      }),
-    });
-    const json = await res.json();
-    if (json.success) {
-      return true;
-    }
-    console.error("[error] [cache] [failed to purge]", urls);
-    console.error(json);
+  const cfZone = process.env.CF_ZONE?.trim();
+  const cfAuth = process.env.CF_PURGE_CACHE_AUTH?.trim();
+  if (!cfZone || !cfAuth) {
+    console.error("[error] [cache] [failed to purge] Cloudflare credentials not configured");
     return false;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), CF_PURGE_TIMEOUT_MS);
+  try {
+    try {
+      const res = await fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(cfZone)}/purge_cache`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cfAuth}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          files: urls,
+        }),
+        signal: controller.signal,
+      });
+      const json: unknown = await res.json();
+      if (res.ok && typeof json === "object" && json !== null && (json as { success?: unknown }).success === true) {
+        return true;
+      }
+      console.error("[error] [cache] [failed to purge] %s", sanitizeLogValue(JSON.stringify(urls)));
+      console.error(json);
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
   } catch (error) {
-    console.error("[error] [cache] [failed to purge]", urls);
+    console.error("[error] [cache] [failed to purge] %s", sanitizeLogValue(JSON.stringify(urls)));
     console.error(error);
     return false;
   }
@@ -129,7 +156,7 @@ export const saveFileToS3AndCache = async (
     const [resS3, resRedis] = await Promise.all([saveFileToS3(payload), setCache(payload, ttl)]);
     return resS3 && resRedis;
   } catch (error) {
-    console.error("[error] [cache] [failed to save]", payload.Key);
+    console.error("[error] [cache] [failed to save] %s", sanitizeLogValue(payload.Key));
     console.error(error);
     return false;
   }
@@ -143,7 +170,7 @@ export const deleteFileFromS3AndCache = async (Key: string) => {
     ]);
     return resS3 && resRedis;
   } catch (error) {
-    console.error("[error] [cache] [failed to delete]", Key);
+    console.error("[error] [cache] [failed to delete] %s", sanitizeLogValue(Key));
     console.error(error);
     return false;
   }
@@ -163,10 +190,12 @@ export const getFileFromS3OrCacheBuffer = async (Key: string, ttl?: string | num
     }
     const { Body, ContentType } = file;
 
-    await setCache({ Key, Body, ContentType }, ttl);
+    if (Body.length <= MAX_CACHED_IMAGE_BYTES) {
+      await setCache({ Key, Body, ContentType }, ttl);
+    }
     return Body;
   } catch (error) {
-    console.error("[error] [cache] [failed to get S3 or redis]", Key);
+    console.error("[error] [cache] [failed to get S3 or redis] %s", sanitizeLogValue(Key));
     console.error(error);
     return null;
   }

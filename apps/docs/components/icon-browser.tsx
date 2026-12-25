@@ -3,11 +3,15 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { tokens } from '@bloxwap/hig-tokens';
 import { toSvg } from '@bloxwap/icons';
-import type { CatalogIcon, Collection, SourceRepository } from '@/lib/catalog';
+import {
+  hydrateCatalogIcon,
+  type CatalogIcon,
+  type Collection,
+  type CompactCatalogIcon,
+  type SourceRepository,
+} from '@/lib/catalog-shared';
 import { CopyButton } from './copy-button';
 import { IconArt } from './icon-art';
-
-export { IconArt };
 
 const categories = ['All icons', 'Interface', 'Navigation', 'Finance', 'Security', 'Communication', 'Chart tools'];
 const colors = [
@@ -57,7 +61,7 @@ export function IconBrowser({
   icons,
   repoBaseUrls,
 }: {
-  icons: CatalogIcon[];
+  icons: CompactCatalogIcon[];
   repoBaseUrls: Record<SourceRepository, string>;
 }) {
   const inspector = useRef<HTMLElement>(null);
@@ -74,10 +78,13 @@ export function IconBrowser({
   const [format, setFormat] = useState<Format>('React');
   const [limit, setLimit] = useState(PAGE_SIZE);
 
-  const { iconsByName, searchableIcons, collectionCounts } = useMemo(() => {
+  const { hydratedIcons, iconsByName, searchableIcons, collectionCounts } = useMemo(() => {
     const byName = new Map<string, CatalogIcon>();
     const counts: Record<Collection | 'all', number> = { all: icons.length, bloxwap: 0, 'pro-chart': 0 };
-    const searchable = icons.map(icon => {
+    const hydrated: CatalogIcon[] = [];
+    const searchable = icons.map(entry => {
+      const icon = hydrateCatalogIcon(entry);
+      hydrated.push(icon);
       byName.set(icon.name, icon);
       for (const item of icon.collections) counts[item]++;
       return {
@@ -85,11 +92,12 @@ export function IconBrowser({
         haystack: [icon.name, icon.symbol, ...icon.aliases].join('\0').toLowerCase(),
       };
     });
-    return { iconsByName: byName, searchableIcons: searchable, collectionCounts: counts };
+    return { hydratedIcons: hydrated, iconsByName: byName, searchableIcons: searchable, collectionCounts: counts };
   }, [icons]);
 
-  const selected = iconsByName.get(selectedName) ?? icons[0];
-  const activeStroke = stroke ?? selected.strokeWidth;
+  const selected = iconsByName.get(selectedName) ?? hydratedIcons[0];
+  const rawStroke = stroke ?? selected?.strokeWidth ?? 2;
+  const activeStroke = typeof rawStroke === 'number' && Number.isFinite(rawStroke) && rawStroke >= 0 ? rawStroke : 2;
 
   const filtered = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -104,6 +112,7 @@ export function IconBrowser({
   }, [searchableIcons, query, category, collection]);
 
   const { svg, downloadHref } = useMemo(() => {
+    if (!selected) return { svg: '', downloadHref: '' };
     const markup = toSvg(selected, { color, strokeWidth: activeStroke }).replace(
       'width="24" height="24"',
       `width="${size}" height="${size}"`,
@@ -114,19 +123,23 @@ export function IconBrowser({
     };
   }, [selected, color, activeStroke, size]);
 
-  const code =
-    format === 'SVG'
-      ? svg
-      : `import { ${selected.symbol} } from '@bloxwap/icons/${format === 'React' ? 'react' : 'native'}/${selected.name}';\n\n<${selected.symbol}\n  size={${size}}\n  color="${color}"\n  strokeWidth={${activeStroke}}\n/>`;
-
-  const sourceUrl = `${repoBaseUrls[selected.sourceRepo]}/${selected.sourcePath}`;
+  const focusIconTile = useCallback((name: string, options?: FocusOptions) => {
+    const buttons = results.current?.querySelectorAll<HTMLButtonElement>('button[data-icon-name]');
+    if (!buttons) return;
+    for (const button of buttons) {
+      if (button.dataset.iconName === name) {
+        button.focus(options);
+        return;
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const name = pendingFocusName.current;
     if (!name) return;
     pendingFocusName.current = null;
-    results.current?.querySelector<HTMLButtonElement>(`[data-icon-name="${name}"]`)?.focus();
-  }, [limit]);
+    focusIconTile(name);
+  }, [limit, focusIconTile]);
 
   const handleSelect = useCallback((name: string) => {
     setSelectedName(name);
@@ -136,6 +149,24 @@ export function IconBrowser({
       inspector.current?.focus({ preventScroll: true });
     }
   }, []);
+
+  if (!selected) {
+    return (
+      <div className="icon-browser">
+        <div className="empty-state">
+          <h3>No icons available</h3>
+        </div>
+      </div>
+    );
+  }
+
+  const code =
+    format === 'SVG'
+      ? svg
+      : `import { ${selected.symbol} } from '@bloxwap/icons/${format === 'React' ? 'react' : 'native'}/${selected.name}';\n\n<${selected.symbol}\n  size={${size}}\n  color="${color}"\n  strokeWidth={${activeStroke}}\n/>`;
+
+  const repoBaseUrl = repoBaseUrls[selected.sourceRepo];
+  const sourceUrl = repoBaseUrl && selected.sourcePath ? `${repoBaseUrl}/${selected.sourcePath}` : '#';
 
   function reset() {
     setQuery('');
@@ -313,9 +344,7 @@ export function IconBrowser({
             className="back-to-icons"
             onClick={() => {
               results.current?.scrollIntoView({ block: 'start' });
-              results.current
-                ?.querySelector<HTMLButtonElement>(`[data-icon-name="${selected.name}"]`)
-                ?.focus({ preventScroll: true });
+              focusIconTile(selected.name, { preventScroll: true });
             }}
           >
             ↑ Back to icons

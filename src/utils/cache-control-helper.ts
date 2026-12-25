@@ -1,14 +1,13 @@
-export const ttlForEveryIntervalOf = (seconds: number) => {
-  const now = Math.floor(Date.now() / 1000);
-  const modulus = now % seconds;
-  const nextInterval = now + seconds - modulus;
-  const ttl = nextInterval - now;
-  return ttl;
-};
+const MAX_INTERVAL_SECONDS = 2_147_483_647;
 
-// returns cache control header entry for every interval of seconds. based on modulus of current time
-export const forEveryIntervalOf = (seconds: number) => {
-  return `public, max-age=${ttlForEveryIntervalOf(seconds)}`;
+export const ttlForEveryIntervalOf = (seconds: number) => {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 1 || seconds > MAX_INTERVAL_SECONDS) {
+    throw new RangeError(`Interval seconds must be a finite number between 1 and ${MAX_INTERVAL_SECONDS}`);
+  }
+  const interval = Math.floor(seconds);
+  const now = Math.floor(Date.now() / 1000);
+  const modulus = now % interval;
+  return interval - modulus;
 };
 
 export const MAX_AGE_1_YEAR = `public, max-age=31536000`;

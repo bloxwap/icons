@@ -106,29 +106,27 @@ function buildGeneratedDeclarations(manifest) {
     if (!match) throw new Error(`Unexpected definition format in src/definitions/${icon.name}.ts`);
     const [, symbol, jsonLiteral] = match;
     const def = JSON.parse(jsonLiteral);
-    const lines = [
-      `export declare const ${symbol}: {`,
-      `    readonly name: ${JSON.stringify(def.name)};`,
-      `    readonly body: ${JSON.stringify(def.body)};`,
-      ...(def.strokeWidth !== undefined ? [`    readonly strokeWidth: ${def.strokeWidth};`] : []),
-      `};`,
+    const fields = [
+      `readonly name:${JSON.stringify(def.name)}`,
+      `readonly body:${JSON.stringify(def.body)}`,
+      ...(def.strokeWidth !== undefined ? [`readonly strokeWidth:${def.strokeWidth}`] : []),
     ];
-    declarations.set(`dist/definitions/${icon.name}.d.ts`, Buffer.from(lines.join('\n') + '\n'));
+    declarations.set(`dist/definitions/${icon.name}.d.ts`, Buffer.from(`export declare const ${symbol}:{${fields.join(';')}};\n`));
     if (icon.aliasOf) {
       const canonical = iconByName.get(icon.aliasOf);
-      const aliasDts = Buffer.from(`export { ${canonical.symbol} as ${icon.symbol} } from './${canonical.name}.js';\n`);
+      const aliasDts = Buffer.from(`export{${canonical.symbol} as ${icon.symbol}}from'./${canonical.name}.js';\n`);
       declarations.set(`dist/react/${icon.name}.d.ts`, aliasDts);
       declarations.set(`dist/native/${icon.name}.d.ts`, aliasDts);
     } else {
-      const componentDts = Buffer.from(`import { type IconComponent } from './create-icon.js';\nexport declare const ${icon.symbol}: IconComponent;\n`);
+      const componentDts = Buffer.from(`import type{IconComponent}from'./create-icon.js';export declare const ${icon.symbol}:IconComponent;\n`);
       declarations.set(`dist/react/${icon.name}.d.ts`, componentDts);
       declarations.set(`dist/native/${icon.name}.d.ts`, componentDts);
     }
   }
-  let indexDts = "export type { IconProps, IconComponent } from './create-icon.js';\n";
+  let indexDts = "export type{IconProps,IconComponent}from'./create-icon.js';\n";
   for (const icon of manifest.icons) {
     const aliases = aliasesBySymbol.get(icon.symbol) ?? [];
-    indexDts += `export { ${[icon.symbol, ...aliases].join(', ')} } from './${icon.name}.js';\n`;
+    indexDts += `export{${[icon.symbol, ...aliases].join(',')}}from'./${icon.name}.js';\n`;
   }
   const indexBuffer = Buffer.from(indexDts);
   declarations.set('dist/react/index.d.ts', indexBuffer);
@@ -185,10 +183,12 @@ try {
     bundle: false,
     jsx: 'automatic',
     legalComments: 'none',
+    minifySyntax: true,
   });
 
   const inMemoryOutputs = buildGeneratedDeclarations(manifest);
-  inMemoryOutputs.set('dist/manifest.json', manifestBytes);
+  inMemoryOutputs.set('dist/manifest.json', Buffer.from(JSON.stringify(manifest)));
+  inMemoryOutputs.set('dist/usage.json', Buffer.from(JSON.stringify(JSON.parse(readFileSync('usage.json', 'utf8')))));
 
   await Promise.all([tscPromise, esbuildPromise]);
 

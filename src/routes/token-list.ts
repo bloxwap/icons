@@ -1,7 +1,4 @@
 import { getCGTokenCatelog, CoinGeckoCatalog } from "../utils/token-catalog";
-import { Response } from "express";
-import { setCache, getCache } from "../utils/cache-client";
-import { forEveryIntervalOf, ttlForEveryIntervalOf } from "../utils/cache-control-helper";
 import { fetchJsonWithTimeout } from "../utils/async-timeout";
 
 export type TokenList = {
@@ -104,11 +101,16 @@ const normalizeLogoUrl = (url: string): string => {
 };
 const normalizeGeckoKey = (value: string) => value.trim().toLowerCase();
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 const getCatalogLogos = (catalog: CoinGeckoCatalog) => {
-  const logos: Record<string, string> = {};
-  for (const id in catalog.coins) {
-    const logoURI = catalog.coins[id].logoURI;
-    if (logoURI) logos[id] = normalizeLogoUrl(logoURI);
+  const logos: Record<string, string> = Object.create(null);
+  for (const [id, coin] of Object.entries(catalog.coins)) {
+    if (FORBIDDEN_KEYS.has(id) || !coin || typeof coin !== "object") continue;
+    const logoURI = coin.logoURI;
+    if (typeof logoURI === "string" && logoURI.length > 0) {
+      logos[id] = normalizeLogoUrl(logoURI);
+    }
   }
   return logos;
 };
@@ -137,18 +139,30 @@ export const compileTokenList = async (): Promise<TokenList> => {
   const catalog = await catalogPromise;
   const [[uniList, sushiList, ownList], oneInch] = await Promise.all([externalListsPromise, oneInchPromise]);
 
-  const logoDirectory: { [chain: number]: { [token: string]: string } } = {};
-  const geckoPlatformDirectory: NonNullable<TokenList["geckoPlatforms"]> = {};
+  const logoDirectory: { [chain: number]: { [token: string]: string } } = Object.create(null);
+  const geckoPlatformDirectory: NonNullable<TokenList["geckoPlatforms"]> = Object.create(null);
   const geckoLogoDirectory = getCatalogLogos(catalog);
 
-  const setLogo = (chainId: number, address: string, logoURI: string | undefined) => {
-    if (!logoURI || logoURI.startsWith("ipfs://")) return;
+  const setLogo = (chainId: unknown, address: unknown, logoURI: unknown) => {
+    if (
+      typeof chainId !== "number" ||
+      !Number.isSafeInteger(chainId) ||
+      chainId < 0 ||
+      typeof address !== "string" ||
+      address.length === 0 ||
+      FORBIDDEN_KEYS.has(address) ||
+      typeof logoURI !== "string" ||
+      logoURI.length === 0 ||
+      logoURI.startsWith("ipfs://")
+    ) {
+      return;
+    }
     let chainLogos = logoDirectory[chainId];
     if (!chainLogos) {
-      chainLogos = {};
+      chainLogos = Object.create(null);
       logoDirectory[chainId] = chainLogos;
     }
-    if (!chainLogos[address]) {
+    if (!Object.hasOwn(chainLogos, address)) {
       // normalize coingecko CDN domain — coin-images.coingecko.com is undocumented
       // and serves stale images, assets.coingecko.com is the official domain per docs
       // https://docs.coingecko.com/reference/coins-id
@@ -156,15 +170,25 @@ export const compileTokenList = async (): Promise<TokenList> => {
     }
   };
 
-  if (uniList.status === "fulfilled" && uniList.value?.tokens) {
-    for (const token of uniList.value.tokens as Array<{ address: string; logoURI?: string; chainId: number }>) {
+  if (uniList.status === "fulfilled" && Array.isArray(uniList.value?.tokens)) {
+    for (const token of uniList.value.tokens as Array<{ address?: unknown; logoURI?: unknown; chainId?: unknown }>) {
+      if (!token || typeof token !== "object" || typeof token.address !== "string") continue;
       setLogo(token.chainId, token.address.toLowerCase(), token.logoURI);
     }
   }
 
-  if (sushiList.status === "fulfilled" && sushiList.value?.tokens) {
-    for (const token of sushiList.value.tokens as Array<{ address: string; logoURI?: string; chainId: number }>) {
-      if (!token.logoURI || token.logoURI.startsWith("ipfs://")) continue;
+  if (sushiList.status === "fulfilled" && Array.isArray(sushiList.value?.tokens)) {
+    for (const token of sushiList.value.tokens as Array<{ address?: unknown; logoURI?: unknown; chainId?: unknown }>) {
+      if (
+        !token ||
+        typeof token !== "object" ||
+        typeof token.address !== "string" ||
+        typeof token.logoURI !== "string" ||
+        token.logoURI.length === 0 ||
+        token.logoURI.startsWith("ipfs://")
+      ) {
+        continue;
+      }
       const uri = token.logoURI.startsWith("https://")
         ? token.logoURI
         : `https://raw.githubusercontent.com/sushiswap/list/master/logos/token-logos/token/${token.logoURI}`;
@@ -173,101 +197,49 @@ export const compileTokenList = async (): Promise<TokenList> => {
   }
 
   if (ownList.status === "fulfilled" && Array.isArray(ownList.value)) {
-    for (const token of ownList.value as Array<{ address: string; logoURI?: string; chainId: number }>) {
+    for (const token of ownList.value as Array<{ address?: unknown; logoURI?: unknown; chainId?: unknown }>) {
+      if (!token || typeof token !== "object" || typeof token.address !== "string") continue;
       setLogo(token.chainId, token.address.toLowerCase(), token.logoURI);
     }
   }
 
   for (let i = 0; i < oneInchChainIds.length; i++) {
     const result = oneInch[i];
-    if (result.status !== "fulfilled" || !result.value || Array.isArray(result.value)) {
+    if (result.status !== "fulfilled" || !result.value || typeof result.value !== "object" || Array.isArray(result.value)) {
       continue;
     }
     const chainId = oneInchChainIds[i];
-    for (const key in result.value) {
-      const token = result.value[key] as { address?: string; logoURI?: string } | undefined;
-      if (token?.address) {
+    for (const [, rawToken] of Object.entries(result.value)) {
+      const token = rawToken as { address?: unknown; logoURI?: unknown } | undefined;
+      if (token && typeof token === "object" && typeof token.address === "string") {
         setLogo(chainId, token.address.toLowerCase(), token.logoURI);
       }
     }
   }
 
-  for (const id in catalog.coins) {
-    const token = catalog.coins[id];
+  for (const [id, token] of Object.entries(catalog.coins)) {
+    if (FORBIDDEN_KEYS.has(id) || !token || typeof token !== "object") continue;
     const platformTokens: NonNullable<TokenList["geckoPlatforms"]>[string] = [];
     const seenPlatforms = new Set<string>();
-    for (const chain in token.platforms) {
-      const contract = token.platforms[chain];
-      const chainId = geckoChainsMap[chain];
-      if (!contract || !chainId) continue;
-      const address = contract.toLowerCase();
-      setLogo(chainId, address, token.logoURI);
-      const platformKey = `${chainId}:${address}`;
-      if (!seenPlatforms.has(platformKey)) {
-        seenPlatforms.add(platformKey);
-        platformTokens.push({ chainId, tokenAddress: address });
+    if (token.platforms && typeof token.platforms === "object" && !Array.isArray(token.platforms)) {
+      for (const [chain, contract] of Object.entries(token.platforms)) {
+        if (typeof contract !== "string" || !contract || !Object.hasOwn(geckoChainsMap, chain)) continue;
+        const chainId = geckoChainsMap[chain];
+        const address = contract.toLowerCase();
+        setLogo(chainId, address, token.logoURI);
+        const platformKey = `${chainId}:${address}`;
+        if (!seenPlatforms.has(platformKey)) {
+          seenPlatforms.add(platformKey);
+          platformTokens.push({ chainId, tokenAddress: address });
+        }
       }
     }
     if (platformTokens.length) geckoPlatformDirectory[id] = platformTokens;
 
-    setLogo(0, normalizeGeckoKey(token.name), token.logoURI);
+    if (typeof token.name === "string") {
+      setLogo(0, normalizeGeckoKey(token.name), token.logoURI);
+    }
   }
 
   return { tokens: logoDirectory, gecko: geckoLogoDirectory, geckoPlatforms: geckoPlatformDirectory };
-};
-
-export default async (res: Response) => {
-  try {
-    const cached = await getCache(TOKEN_LIST_CACHE_KEY);
-    if (cached) {
-      const { Body, ContentType } = cached;
-      const cacheControl = forEveryIntervalOf(3600);
-      res
-        .status(200)
-        .set({
-          "content-type": ContentType,
-          "Cache-Control": cacheControl,
-          "CDN-Cache-Control": cacheControl,
-        })
-        .send(Body);
-      return;
-    }
-
-    const tokenList = await compileTokenList();
-    const payload = JSON.stringify(tokenList);
-
-    // convert the payload to a node.js buffer then put into cache using the setCache function
-    const buffer = Buffer.from(payload);
-    await setCache(
-      {
-        Key: TOKEN_LIST_CACHE_KEY,
-        Body: buffer,
-        ContentType: "application/json",
-      },
-      ttlForEveryIntervalOf(3600),
-    );
-
-    const cacheControl = forEveryIntervalOf(3600);
-    res
-      .status(200)
-      .set({
-        "content-type": "application/json",
-        "Cache-Control": cacheControl,
-        "CDN-Cache-Control": cacheControl,
-      })
-      .send(payload);
-    return;
-  } catch (error: unknown) {
-    console.error(`[error] [token-list]`);
-    console.error(error);
-    res
-      .status(500)
-      .set({
-        "content-type": "application/json",
-        "Cache-Control": "max-age=60, must-revalidate",
-        "CDN-Cache-Control": "max-age=60, must-revalidate",
-      })
-      .send(JSON.stringify({ tokens: {} }));
-    return;
-  }
 };
