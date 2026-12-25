@@ -1,6 +1,6 @@
 # Shared UI icons
 
-`@bloxwap/icons` (currently `0.1.3` on `main`) owns the reviewed interface and
+`@bloxwap/icons` (currently `0.1.4` on `main`) owns the reviewed interface and
 Pro chart icon catalogs. The catalog uses a 24-unit grid. Interface icons default
 to a stroke width of two; Pro chart icons retain a 1.5-unit stroke.
 `packages/icons/usage.json` (exported as `@bloxwap/icons/usage`) records the
@@ -25,12 +25,13 @@ definitions and raw SVG files are exported for other renderers.
 
 ## Consumer migration status
 
-`@bloxwap/icons` is merged on `main` (current release `0.1.3`) and the
+`@bloxwap/icons` is merged on `main` (current release `0.1.4`) and the
 documentation site is live at `https://bloxwap.github.io/icons/` via
-`.github/workflows/icons.yml`. Consumers should install `@bloxwap/icons@^0.1.3`
+`.github/workflows/icons.yml`. Consumers should install `@bloxwap/icons@^0.1.4`
 from npm rather than the pre-publication `0.1.0` tarballs so they receive the
 `0.1.1` Android base64 SVG decoding fix, `0.1.2` build and bundle optimizations,
-and `0.1.3` security and dependency updates.
+`0.1.3` security and dependency updates, and `0.1.4` fuzz/input hardening and
+bundle/package size reductions.
 
 The monorepo migration covers owned web and mobile imports, documentation icon
 metadata, shared UI packages, and the 28-icon plain DOM adapter. Its
@@ -51,11 +52,12 @@ a missing native module.
    using local `vendor/bloxwap-icons-0.1.0.tgz` tarballs (Bun 1.4.4 for monorepo
    lockfiles; npm 11.6.1 for HIG).
 2. Published `@bloxwap/icons@0.1.0` publicly on 2026-11-17, then shipped `0.1.1`
-   (Android base64 SVG decoding), `0.1.2` (build and bundle optimizations), and
-   `0.1.3` (security and dependency updates).
+   (Android base64 SVG decoding), `0.1.2` (build and bundle optimizations),
+   `0.1.3` (security and dependency updates), and `0.1.4` (fuzz/input hardening
+   and bundle/package size reductions).
 3. Merged the package and GitHub Pages documentation workflow onto `main`.
 4. Coordinated consumer rollout order: replace any remaining local archive
-   dependencies with `^0.1.3`, release HIG's migration, upgrade the monorepo's
+   dependencies with `^0.1.4`, release HIG's migration, upgrade the monorepo's
    HIG dependency, and rebuild the mobile binary with `expo-image`. The consumer
    Next.js build gate noted in [verification](evidence/verification.md) applied to
    the initial 2026-11-16 rollout snapshot.
