@@ -2,7 +2,7 @@
 
 The original migration results below describe the 123-icon candidate. The
 [264-icon follow-up](#react-and-react-native-follow-up--2026-11-17) records the
-current catalog and optimization checks.
+264-icon catalog expansion and initial optimization checks.
 
 The release candidate is `@bloxwap/icons@0.1.0`. The identical archive is used in
 the monorepo and HIG migrations. Its SHA-256 is

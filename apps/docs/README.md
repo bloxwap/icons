@@ -42,8 +42,8 @@ that build, set `NEXT_PUBLIC_BASE_PATH='' pnpm docs:test`.
 - `app/`: landing page, Fumadocs shell, static routes.
 - `content/docs/`: MDX guides and navigation order.
 - `components/`: searchable icon browser and shared UI.
-- `scripts/prepare-assets.mjs`: verifies shared HIG packages, copies package SVGs
-  and licenses from the reviewed consumer catalog.
+- `scripts/prepare-assets.mjs`: verifies shared HIG packages, copies all package SVGs
+  and licenses from `../../packages/icons`.
 - `public/generated/`: ignored build output; never edit or commit.
 
 UI geometry and the usage allowlist come from `../../packages/icons`.
@@ -58,7 +58,7 @@ compatibility but do not appear in the gallery. The image collections stay in
 
 `.github/workflows/icons.yml` replaces the legacy protocol-image publisher.
 It validates pull requests and uploads/deploys `apps/docs/out` from the default
-branch, `main`. It uses `/icons` as
+branch, `main` (gated by the self-hosted macOS `security` job). It uses `/icons` as
 the base path and `https://bloxwap.github.io` as the site origin.
 
 GitHub Pages is configured in GitHub Settings → Pages with **GitHub Actions**

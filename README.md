@@ -149,7 +149,7 @@ Verify token catalog mappings with:
 pnpm build && node --test tests/token-catalog.test.cjs
 ```
 
-Run `pnpm test` to build if needed and run the full package and asset-server test suites.
+Run `pnpm check` to build both the package and asset server, typecheck, and run all test suites (or `pnpm test` after building `@bloxwap/icons`).
 
 ## License
 
